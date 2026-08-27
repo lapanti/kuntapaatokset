@@ -147,8 +147,14 @@ def build_report(muni: Municipality) -> dict:
                     "date": m.get("date"), "title": item.get("title"), "url": item.get("url"),
                 }
     init_by_party: dict[str, int] = defaultdict(int)
+    init_by_year: dict[str, int] = defaultdict(int)
     for rec in initiatives.values():
         init_by_party[rec["party"] or "tuntematon"] += 1
+        year = (rec["ref"] or "/").split("/")[-1]
+        if year.isdigit():
+            init_by_year[year] += 1
+    crawl_start_year = min((m["date"] for m in meetings if m.get("date")), default="0000")[:4]
+    init_in_window = sum(n for y, n in init_by_year.items() if y >= crawl_start_year)
 
     parties = sorted(party_votes, key=lambda p: (p == "tuntematon", p))
     party_rows = []
@@ -182,6 +188,9 @@ def build_report(muni: Municipality) -> dict:
         "agreements": agreements,
         "initiatives": sorted(initiatives.values(), key=lambda r: (r["date"] or "", r["ref"])),
         "initiatives_by_party": dict(sorted(init_by_party.items(), key=lambda kv: -kv[1])),
+        "initiatives_by_year": dict(sorted(init_by_year.items())),
+        "initiatives_in_window": init_in_window,
+        "crawl_start_year": crawl_start_year,
         "contested": contested,
     }
 
@@ -242,14 +251,29 @@ def render_markdown(report: dict) -> str:
     inits = report.get("initiatives") or []
     if inits:
         by_party = report.get("initiatives_by_party") or {}
+        start = report.get("crawl_start_year")
+        in_win = report.get("initiatives_in_window", 0)
+        years = report.get("initiatives_by_year") or {}
+        yrs = sorted(years)
         L.append("## Valtuustoaloitteet — kuka ajaa\n")
-        L.append(f"{len(inits)} aloitetta. Kuka jätti (valtuustoryhmä tai jättäjän puolue). "
-                 "Menettelytapa-äänestyksistä riippumaton mittari sille, mitä puolue *ajaa*.\n")
+        L.append(
+            f"{len(inits)} aloitetta aineistossa (jätetty {yrs[0] if yrs else '?'}–{yrs[-1] if yrs else '?'}). "
+            "Kuka jätti — nimetty valtuustoryhmä tai jättäjän puolue. Menettelytapa-"
+            "äänestyksistä riippumaton mittari sille, mitä puolue *ajaa*.\n"
+        )
+        L.append(
+            f"> Kattavuusvaroitus: crawl kattaa kokoukset {start}– . {in_win} aloitetta jätetty "
+            f"tässä ikkunassa; {len(inits) - in_win} vanhempaa näkyy vain myöhäisen vastauksen "
+            "kautta, joten varhaiset vuodet aliarvioituvat (täydellinen vasta vuodesta "
+            f"{int(start)+1 if str(start).isdigit() else start}). Jos jättäjä oli vain nimellä ja "
+            "vaihtoi puoluetta jättämisen ja vastauksen välillä, puolue voi olla vastauskauden mukainen.\n"
+        )
         L.append("| Puolue | Aloitteita |")
         L.append("|---|--:|")
         for party, n in by_party.items():
             L.append(f"| {party} | {n} |")
         L.append("")
+        L.append("Jättövuosittain: " + ", ".join(f"{y}: {n}" for y, n in sorted(years.items())) + "\n")
         L.append("<details><summary>Aloitteet listana</summary>\n")
         for r in inits:
             who = f"{r['party'] or 'tuntematon'}" + (f", {r['proposer']}" if r.get("proposer") else "")

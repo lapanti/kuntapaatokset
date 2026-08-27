@@ -227,6 +227,10 @@ _FILED = re.compile(r"jätt(?:i|ivät|äneet)\s+(?:(?:kunnan)?valtuuston|kokouks
 
 
 def _party_from_window(window: str) -> str | None:
+    # Returns the first group keyword found, in list order. This is only unbiased while a
+    # proposer window names at most one party — verified true for the whole Kirkkonummi record
+    # (zero windows with ≥2 party keywords). A municipality with co-signed cross-party
+    # initiatives would need a proximity-based tiebreak (nearest "valtuustoryhmä") instead.
     for code, pattern in _GROUP_PATTERNS:
         if re.search(pattern, window, re.I):
             return code
