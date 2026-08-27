@@ -11,7 +11,7 @@ import argparse
 import sys
 
 from . import config
-from .crawl import crawl_bodies, crawl_meeting, crawl_roster, roster_coverage
+from .crawl import crawl_bodies, crawl_body, crawl_meeting, crawl_roster, roster_coverage
 from .http import Fetcher
 
 
@@ -28,6 +28,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p_meeting = sub.add_parser("meeting", parents=[common], help="crawl one meeting and its items")
     p_meeting.add_argument("--id", required=True, help="meeting id, e.g. 20262253")
+
+    p_body = sub.add_parser("body", parents=[common], help="crawl all meetings of one body")
+    p_body.add_argument("--id", required=True, help="body id from `bodies` (e.g. 1=valtuusto, 2=hallitus)")
+    p_body.add_argument("--limit", type=int, default=None, help="only the most recent N meetings")
 
     sub.add_parser(
         "roster", parents=[common], help="build name->party roster from election open data"
@@ -56,6 +60,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"coverage on crawled meetings: {matched}/{total} voter names matched")
             for name in unmatched:
                 print(f"  UNMATCHED: {name}")
+
+    elif args.command == "body":
+        summary = crawl_body(muni, fetcher, args.id, limit=args.limit, force=args.force)
+        print(f"{summary['body']} (id {summary['body_id']}): {summary['total_meetings']} meetings")
+        print(f"  crawled {summary['crawled']}, skipped {summary['skipped']} (already on disk), "
+              f"{summary['items_with_votes']} agenda items with votes")
 
     elif args.command == "meeting":
         meeting = crawl_meeting(muni, fetcher, args.id)

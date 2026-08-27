@@ -9,7 +9,7 @@ from pathlib import Path
 from .config import Municipality
 from .elections import build_roster
 from .http import Fetcher
-from .parse import parse_bodies, parse_item, parse_meeting
+from .parse import parse_bodies, parse_body_page, parse_item, parse_meeting
 from .roster import Roster
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
@@ -101,6 +101,45 @@ def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict
     body_slug = _slug(meeting.get("body") or "unknown")
     _write_json(DATA_ROOT / muni.slug / "meetings" / body_slug / f"{meeting_id}.json", meeting)
     return meeting
+
+
+def crawl_body(
+    muni: Municipality,
+    fetcher: Fetcher,
+    body_id: str,
+    *,
+    limit: int | None = None,
+    force: bool = False,
+) -> dict:
+    """Crawl all meetings of one body (valtuusto, hallitus, a lautakunta, ...).
+
+    Resumable: meetings already on disk are skipped unless `force`. `limit` crawls only the
+    most recent N meetings (the list is newest-first).
+    """
+    page = fetcher.get(muni.url(page="meetings", id=body_id))
+    info = parse_body_page(page)
+    body_slug = _slug(info["body"] or f"body-{body_id}")
+    meeting_ids = info["meeting_ids"]
+    if limit is not None:
+        meeting_ids = meeting_ids[:limit]
+
+    crawled, skipped, vote_items = 0, 0, 0
+    for mid in meeting_ids:
+        out = DATA_ROOT / muni.slug / "meetings" / body_slug / f"{mid}.json"
+        if out.exists() and not force:
+            skipped += 1
+            continue
+        meeting = crawl_meeting(muni, fetcher, mid)
+        crawled += 1
+        vote_items += sum(1 for it in meeting["items"] if it["votes"])
+    return {
+        "body": info["body"],
+        "body_id": body_id,
+        "total_meetings": len(info["meeting_ids"]),
+        "crawled": crawled,
+        "skipped": skipped,
+        "items_with_votes": vote_items,
+    }
 
 
 def _slug(name: str) -> str:

@@ -63,12 +63,22 @@ def parse_meetings_list(page: str) -> list[str]:
     return seen
 
 
+def parse_body_page(page: str) -> dict:
+    """A body's meetings-list page: its name plus every meeting id (document order,
+    newest first). The page lists all of the body's meetings across years — no pagination."""
+    title = _title(page)
+    body = title.split("|")[0].strip() or None
+    return {"body": body, "meeting_ids": parse_meetings_list(page)}
+
+
 # --- meeting (meeting&id=M) ------------------------------------------------
 
 _ITEM_LINK_RE = re.compile(r"page=meetingitem&id=([\d-]+)'[^>]*>(.*?)</a>", re.S | re.I)
+# "<Body> Pöytäkirja|Esityslista DD.MM.YYYY ..." — anything after the date (time, location,
+# Tarkastettu, a ⁄ separator) varies and is ignored. An Esityslista is an agenda for an
+# unheld meeting (no votes/decisions yet); a Pöytäkirja is the minutes.
 _META_RE = re.compile(
-    r"^(?P<body>.+?)\s+(?P<doctype>Pöytäkirja|Esityslista)\s+"
-    r"(?P<date>\d{2}\.\d{2}\.\d{4})(?:\s+klo\s+(?P<time>[\d:\s-]+?))?\s*(?:⁄|/|\|)",
+    r"^(?P<body>.+?)\s+(?P<doctype>Pöytäkirja|Esityslista)\s+(?P<date>\d{2}\.\d{2}\.\d{4})",
 )
 
 
