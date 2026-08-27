@@ -98,18 +98,23 @@ def parse_meeting(page: str) -> dict:
 
 # --- votes (within a meeting item) ----------------------------------------
 
+# Minutes use singular or plural forms depending on how many voted: "ääntä"/"ääni" for the
+# count, "äänestivät" (many) / "äänesti" (one) for the name list, "tyhjää"/"tyhjä".
+# Small bodies (hallitus ~13, lautakunta ~11) routinely produce 1-vote minorities.
+_AANI = r"ään(?:tä|i)"
+_VERB = r"äänesti(?:vät)?"
 _TOTALS_RE = re.compile(
-    r"annettiin\s+(\d+)\s+JAA\s+ääntä"
-    r"(?:\s*,\s*|\s+ja\s+)(\d+)\s+EI\s+ääntä"
-    r"(?:(?:\s*,\s*|\s+ja\s+)(\d+)\s+tyhjää\s+ääntä)?",
+    rf"annettiin\s+(\d+)\s+JAA\s+{_AANI}"
+    rf"(?:\s*,\s*|\s+ja\s+)(\d+)\s+EI\s+{_AANI}"
+    rf"(?:(?:\s*,\s*|\s+ja\s+)(\d+)\s+tyhj(?:ää|ä)\s+{_AANI})?",
     re.I,
 )
-_NAMELIST_RE = re.compile(r"JAA\s+äänestivät\b", re.I)
+_NAMELIST_RE = re.compile(rf"JAA\s+{_VERB}\b", re.I)
 _BOUNDARY_RE = re.compile(
-    r"JAA\s+äänestivät\b|Äänestyksessä\s+annettiin|Päätöshistoria|\bPäätös\b", re.I
+    rf"JAA\s+{_VERB}\b|Äänestyksessä\s+annettiin|Päätöshistoria|\bPäätös\b", re.I
 )
-_EI_RE = re.compile(r"EI\s+äänestivät\b", re.I)
-_TYHJA_RE = re.compile(r"Tyhjää\s+äänestivät\b", re.I)
+_EI_RE = re.compile(rf"EI\s+{_VERB}\b", re.I)
+_TYHJA_RE = re.compile(rf"Tyhj(?:ää|ä)\s+{_VERB}\b", re.I)
 
 
 def _split_names(chunk: str) -> list[str]:
