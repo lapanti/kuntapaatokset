@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
 from .config import Municipality
 from .elections import build_roster
 from .http import Fetcher
-from .parse import parse_bodies, parse_body_page, parse_item, parse_meeting
+from .parse import parse_bodies, parse_body_page, parse_initiative, parse_item, parse_meeting
 from .roster import Roster
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
@@ -124,6 +125,10 @@ def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict
         item["url"] = item_url
         item["decision"] = parsed["decision"]
         item["votes"] = parsed["votes"]
+        if re.search(r"aloit", item.get("title") or "", re.I):
+            initiative = parse_initiative(parsed["text"], item["title"])
+            if initiative:
+                item["initiative"] = initiative
         for vi, vote in enumerate(item["votes"], 1):
             vote["parties"] = {
                 outcome: roster.tally(vote[outcome]) for outcome in ("jaa", "ei", "tyhja")

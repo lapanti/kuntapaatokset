@@ -78,6 +78,10 @@ def main(argv: list[str] | None = None) -> int:
             coh = "—" if r["cohesion"] is None else f"{r['cohesion']:.2f}"
             print(f"  {r['party']:>11}: {r['roll_calls']:>2} votes  "
                   f"JAA {c['jaa']:>2} / EI {c['ei']:>2} / TYHJÄ {c['tyhja']:>2}  cohesion {coh}")
+        inits = report.get("initiatives_by_party") or {}
+        if inits:
+            print(f"initiatives ({len(report.get('initiatives') or [])}): "
+                  + ", ".join(f"{p} {n}" for p, n in inits.items()))
 
     elif args.command == "body":
         summary = crawl_body(muni, fetcher, args.id, limit=args.limit, force=args.force)

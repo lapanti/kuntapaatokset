@@ -20,12 +20,12 @@ Walking skeleton. Working end-to-end:
 - `body` — crawl **all** meetings of one body (valtuusto, hallitus, a lautakunta),
   resumable. Handles valtuusto, hallitus and lautakunta alike — same parser, and votes in
   singular ("Tyhjää äänesti X") or plural, in either name order, all resolve.
-- `analyze` — party-behavior report over crawled roll-call votes (offline): per-party
-  profile + cohesion, a pairwise same-side agreement matrix (coalitions), and a browsable
-  list of contested items with decision text and permalinks. Writes `analysis/reports/`.
+- `analyze` — party-behavior report over crawled data (offline): per-party profile +
+  cohesion, a pairwise same-side agreement matrix (coalitions), **valtuustoaloite authorship
+  by party** (who *drives*, not just how they vote), and a browsable list of contested items
+  with decision text and permalinks. Writes `analysis/reports/`.
 
-Not built yet: viranhaltijapäätökset (`official_search`), a SQLite query layer, and
-initiative (aloite) authorship attribution.
+Not built yet: viranhaltijapäätökset (`official_search`) and a SQLite query layer.
 
 ## Setup
 

@@ -205,6 +205,63 @@ def _decision(text: str) -> str | None:
     return re.sub(r"\s+", " ", tail).strip()[:600] or None
 
 
+# --- initiatives (valtuustoaloitteet) ------------------------------------
+
+_ALOITE_REF = re.compile(r"aloit\w*\s+(\d+)\s*[/⁄]\s*(\d{4})", re.I)
+# Ordered so more specific patterns win; matched against the proposer window.
+_GROUP_PATTERNS = [
+    ("vihr", r"Vihre"),
+    ("rkp", r"\bRKP\b|Svenska|Ruotsalai"),
+    ("vas", r"Vasemmist"),
+    ("ps", r"Perussuomalais|\bPS\b"),
+    ("sdp", r"\bSDP\b|Sosiaalidemokra"),
+    ("kok", r"Kokoomu"),
+    ("kesk", r"Keskusta"),
+    ("kd", r"Kristillisdemokra|\bKD\b"),
+    ("prok", r"Pro Kirkkonumm|Pro Yhteinen|\bProK\b|Pro yl"),
+    ("liik", r"Liike Nyt|\bLIIK\b"),
+]
+_NAME = r"[A-ZÅÄÖ][\wåäö-]+ [A-ZÅÄÖ][\wåäö-]+"
+_PROPOSER_NAME = re.compile(rf"(?:Valtuutettu|Kunnanvaltuutettu|/)\s*({_NAME})|({_NAME})\s*$")
+_FILED = re.compile(r"jätt(?:i|ivät|äneet)\s+(?:(?:kunnan)?valtuuston|kokouksessa|seuraava)", re.I)
+
+
+def _party_from_window(window: str) -> str | None:
+    for code, pattern in _GROUP_PATTERNS:
+        if re.search(pattern, window, re.I):
+            return code
+    return None
+
+
+def parse_initiative(text: str, title: str) -> dict | None:
+    """From an aloite item, extract the initiative reference, proposer text, and — where the
+    minutes name a valtuustoryhmä or party — the proposing party. Returns None if the item
+    isn't an initiative. `party` may be None (proposer given only by name → resolve via roster)."""
+    ref_m = _ALOITE_REF.search(title or "")
+    if not (ref_m or re.search(r"aloit", title or "", re.I)):
+        return None
+    ref = f"{ref_m.group(1)}/{ref_m.group(2)}" if ref_m else None
+
+    # Proposer window: the clause just before "… jätti … kokouksessa", else after "Selostus".
+    m = _FILED.search(text)
+    if m:
+        window = text[max(0, m.start() - 110):m.start()]
+    else:
+        s = re.search(r"\bSelostus\b", text)
+        window = text[s.end():s.end() + 130] if s else ""
+    # Drop a leading diaarinumero / "§ N" / date-origin prefix so the proposer sits at the end.
+    window = re.sub(r".*(?:§\s*\d+|\d{3,}\s*/[\d.]+/\d{4})\s*", "", window).strip()
+    if not window:
+        return {"ref": ref, "proposer": None, "party": None, "name": None}
+
+    party = _party_from_window(window)
+    name_m = _PROPOSER_NAME.search(window)
+    name = (name_m.group(1) or name_m.group(2)) if name_m else None
+    if name:
+        name = re.sub(r"^(?:Valtuutettu|Kunnanvaltuutettu)\s+", "", name).strip()
+    return {"ref": ref, "proposer": window[-90:].strip(), "party": party, "name": name}
+
+
 def parse_item(page: str) -> dict:
     text = to_text(page)
     # Votes and decision belong to THIS body's handling, which precedes `Päätöshistoria`

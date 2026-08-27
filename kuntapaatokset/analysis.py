@@ -128,6 +128,28 @@ def build_report(muni: Municipality) -> dict:
                     agree_total[(a, b)] += 1
                     agree_same[(a, b)] += sides[a] == sides[b]
 
+    # --- initiatives (valtuustoaloitteet): who drives, not just how they vote ---
+    # Distinct by reference (an aloite recurs at filing and at response); keep the first
+    # attribution. Party from the named valtuustoryhmä, else the proposer's roster party.
+    initiatives: dict[str, dict] = {}
+    for m in meetings:
+        term = muni.term_for_date(m.get("date"))
+        roster = rosters.get(term.election) if term else None
+        for item in m["items"]:
+            ini = item.get("initiative")
+            if not ini or not ini.get("ref"):
+                continue
+            party = ini.get("party") or (roster.party(ini["name"]) if roster and ini.get("name") else None)
+            ref = ini["ref"]
+            if ref not in initiatives or (party and not initiatives[ref]["party"]):
+                initiatives[ref] = {
+                    "ref": ref, "party": party, "proposer": ini.get("name") or ini.get("proposer"),
+                    "date": m.get("date"), "title": item.get("title"), "url": item.get("url"),
+                }
+    init_by_party: dict[str, int] = defaultdict(int)
+    for rec in initiatives.values():
+        init_by_party[rec["party"] or "tuntematon"] += 1
+
     parties = sorted(party_votes, key=lambda p: (p == "tuntematon", p))
     party_rows = []
     for p in parties:
@@ -158,6 +180,8 @@ def build_report(muni: Municipality) -> dict:
         "coverage": coverage,
         "parties": party_rows,
         "agreements": agreements,
+        "initiatives": sorted(initiatives.values(), key=lambda r: (r["date"] or "", r["ref"])),
+        "initiatives_by_party": dict(sorted(init_by_party.items(), key=lambda kv: -kv[1])),
         "contested": contested,
     }
 
@@ -214,6 +238,24 @@ def render_markdown(report: dict) -> str:
             flag = " †" if a["total"] < MIN_AGREE_N else ""
             L.append(f"| {a['pair'][0]}–{a['pair'][1]}{flag} | {a['same']}/{a['total']} | {a['rate']:.0%} |")
         L.append("")
+
+    inits = report.get("initiatives") or []
+    if inits:
+        by_party = report.get("initiatives_by_party") or {}
+        L.append("## Valtuustoaloitteet — kuka ajaa\n")
+        L.append(f"{len(inits)} aloitetta. Kuka jätti (valtuustoryhmä tai jättäjän puolue). "
+                 "Menettelytapa-äänestyksistä riippumaton mittari sille, mitä puolue *ajaa*.\n")
+        L.append("| Puolue | Aloitteita |")
+        L.append("|---|--:|")
+        for party, n in by_party.items():
+            L.append(f"| {party} | {n} |")
+        L.append("")
+        L.append("<details><summary>Aloitteet listana</summary>\n")
+        for r in inits:
+            who = f"{r['party'] or 'tuntematon'}" + (f", {r['proposer']}" if r.get("proposer") else "")
+            link = f" [[lähde]]({r['url']})" if r.get("url") else ""
+            L.append(f"- **{r['ref']}** ({r['date']}, {who}): {(r['title'] or '').strip()}{link}")
+        L.append("\n</details>\n")
 
     L.append("## Äänestetyt asiat\n")
     for c in report["contested"]:
