@@ -77,9 +77,10 @@ its `subdomain` and `municipality_code`** — no hand-typed roster.
 
 Mapping every *candidate* (not just elected members) is deliberate: valtuusto votes are cast
 by elected councillors and their deputies (varavaltuutetut), all of whom are candidates, so
-the candidate list covers every possible voter. On Kirkkonummi's 2026 roll calls this gives
-**100% coverage** (every voter name resolves to a party). The `roster` command prints
-coverage against already-crawled meetings and lists any unmatched names.
+the candidate list covers every possible voter. Across the five 2026 Kirkkonummi valtuusto
+meetings crawled so far this gives **100% coverage** (64/64 distinct voter names resolve to a
+party). The `roster` command prints coverage against already-crawled meetings and lists any
+unmatched names.
 
 `roster_overrides` in the municipality config apply on top and win — use them for mid-term
 party switches or a name the candidate file spells differently. Anything still unmatched

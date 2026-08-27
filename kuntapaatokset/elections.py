@@ -18,6 +18,7 @@ substitute simply never appear in a roll call.
 from __future__ import annotations
 
 import io
+import sys
 import zipfile
 
 from .http import Fetcher
@@ -57,5 +58,14 @@ def build_roster(fetcher: Fetcher, election_id: str, municipality_code: str) -> 
                 first = cols[_COL_FIRST_NAME].strip()
                 party = cols[_COL_PARTY_FI].strip().lower()
                 if last and first and party:
-                    roster[f"{last} {first}"] = party
+                    key = f"{last} {first}"
+                    # Same-name candidates in different parties would silently misattribute;
+                    # warn so it can be disambiguated via roster_overrides instead.
+                    if key in roster and roster[key] != party:
+                        print(
+                            f"  WARNING roster collision: {key!r} is both "
+                            f"{roster[key]!r} and {party!r}",
+                            file=sys.stderr,
+                        )
+                    roster[key] = party
     return dict(sorted(roster.items()))

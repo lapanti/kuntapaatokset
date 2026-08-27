@@ -182,7 +182,12 @@ def _decision(text: str) -> str | None:
 
 def parse_item(page: str) -> dict:
     text = to_text(page)
-    votes = parse_votes(text)
+    # Votes and decision belong to THIS body's handling, which precedes `Päätöshistoria`
+    # (the lineage of earlier lautakunta/kunnanhallitus stages). Parsing the whole item
+    # would pull sub-body roll calls — different membership and name order — into the
+    # current meeting's votes.
+    own = re.split(r"\bPäätöshistoria\b", text, maxsplit=1)[0]
+    votes = parse_votes(own)
     decision = _decision(text)
     return {
         "title": _title(page),
