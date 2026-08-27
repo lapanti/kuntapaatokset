@@ -1,0 +1,64 @@
+"""CLI: `python -m kuntapaatokset <command>`.
+
+Commands:
+  bodies  --municipality kirkkonummi
+  meeting --municipality kirkkonummi --id 20262253
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import config
+from .crawl import crawl_bodies, crawl_meeting
+from .http import Fetcher
+
+
+def main(argv: list[str] | None = None) -> int:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-m", "--municipality", default="kirkkonummi", help="config slug or path")
+    common.add_argument("--cache-dir", default=".cache")
+    common.add_argument("--force", action="store_true", help="ignore cache, refetch")
+
+    parser = argparse.ArgumentParser(prog="kuntapaatokset")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("bodies", parents=[common], help="crawl the list of decision-making bodies")
+
+    p_meeting = sub.add_parser("meeting", parents=[common], help="crawl one meeting and its items")
+    p_meeting.add_argument("--id", required=True, help="meeting id, e.g. 20262253")
+
+    args = parser.parse_args(argv)
+    muni = config.load(args.municipality)
+    fetcher = Fetcher(cache_dir=args.cache_dir)
+    if args.force:
+        _orig = fetcher.get
+        fetcher.get = lambda url, **kw: _orig(url, force=True)  # type: ignore[method-assign]
+
+    if args.command == "bodies":
+        bodies = crawl_bodies(muni, fetcher)
+        print(f"{len(bodies)} bodies for {muni.slug}:")
+        for b in bodies:
+            print(f"  {b['id']:>7}  {b['name']}")
+
+    elif args.command == "meeting":
+        meeting = crawl_meeting(muni, fetcher, args.id)
+        print(f"{meeting['body']} — {meeting['doctype']} {meeting['date']} (id {meeting['id']})")
+        print(f"{len(meeting['items'])} agenda items")
+        for item in meeting["items"]:
+            marker = f"  [{len(item['votes'])} vote(s)]" if item["votes"] else ""
+            print(f"  § {item['ordinal']}: {item['title'][:70]}{marker}")
+            for i, vote in enumerate(item["votes"], 1):
+                t = vote.get("totals", {})
+                print(f"      vote {i}: JAA {t.get('jaa')} / EI {t.get('ei')} / TYHJÄ {t.get('tyhja')}")
+                for outcome in ("jaa", "ei", "tyhja"):
+                    parties = {k: v for k, v in vote["parties"][outcome].items() if k != "tuntematon"}
+                    if parties:
+                        print(f"        {outcome.upper()} by party: {parties}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

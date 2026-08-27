@@ -1,0 +1,192 @@
+"""HTML parsers for oncloudos Dynasty/CloudOS pages.
+
+Stdlib only (`re` + `html`). The pages are stable server-rendered HTML; the data we need is
+either simple anchor patterns (bodies, meetings, agenda items) or prose (roll-call votes),
+both of which regex handles cleanly and without a parsing dependency.
+
+Page types:
+  - meeting_frames : list of decision-making bodies (toimielimet)
+  - meetings&id=B  : list of a body's meetings
+  - meeting&id=M   : one meeting's agenda/minutes, links to its items
+  - meetingitem&id=M-n : one agenda item (pykälä) — proposal, decision, votes
+"""
+
+from __future__ import annotations
+
+import html
+import re
+
+# --- helpers ---------------------------------------------------------------
+
+_TAG = re.compile(r"<[^>]+>")
+_SCRIPT_STYLE = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.S | re.I)
+
+
+def to_text(page: str) -> str:
+    """Strip a page to normalized visible text."""
+    page = _SCRIPT_STYLE.sub(" ", page)
+    text = html.unescape(_TAG.sub(" ", page))
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n", text)
+    return text.strip()
+
+
+def _title(page: str) -> str:
+    m = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
+    return html.unescape(m.group(1)).strip() if m else ""
+
+
+# --- bodies (meeting_frames) ----------------------------------------------
+
+_BODY_RE = re.compile(r"page=meetings&id=(\d+)'>([^<]+)</a>", re.I)
+
+
+def parse_bodies(page: str) -> list[dict]:
+    seen: dict[str, str] = {}
+    for bid, name in _BODY_RE.findall(page):
+        name = html.unescape(name).strip()
+        if bid not in seen:
+            seen[bid] = name
+    return [{"id": bid, "name": name} for bid, name in seen.items()]
+
+
+# --- meetings list (meetings&id=B) ----------------------------------------
+
+_MEETING_LINK_RE = re.compile(r"page=meeting&id=(\d+)'", re.I)
+
+
+def parse_meetings_list(page: str) -> list[str]:
+    seen: list[str] = []
+    for mid in _MEETING_LINK_RE.findall(page):
+        if mid not in seen:
+            seen.append(mid)
+    return seen
+
+
+# --- meeting (meeting&id=M) ------------------------------------------------
+
+_ITEM_LINK_RE = re.compile(r"page=meetingitem&id=([\d-]+)'[^>]*>(.*?)</a>", re.S | re.I)
+_META_RE = re.compile(
+    r"^(?P<body>.+?)\s+(?P<doctype>Pöytäkirja|Esityslista)\s+"
+    r"(?P<date>\d{2}\.\d{2}\.\d{4})(?:\s+klo\s+(?P<time>[\d:\s-]+?))?\s*(?:⁄|/|\|)",
+)
+
+
+def _iso_date(fi_date: str) -> str:
+    d, m, y = fi_date.split(".")
+    return f"{y}-{m}-{d}"
+
+
+def parse_meeting(page: str) -> dict:
+    title = _title(page)
+    meta = _META_RE.search(title)
+    items = []
+    for item_id, raw in _ITEM_LINK_RE.findall(page):
+        text = re.sub(r"\s+", " ", html.unescape(_TAG.sub(" ", raw))).strip()
+        if not text:
+            continue
+        ordinal = item_id.split("-")[-1]
+        items.append({"id": item_id, "ordinal": ordinal, "title": text})
+    return {
+        "title": title,
+        "body": meta.group("body").strip() if meta else None,
+        "doctype": meta.group("doctype") if meta else None,
+        "date": _iso_date(meta.group("date")) if meta else None,
+        "items": items,
+    }
+
+
+# --- votes (within a meeting item) ----------------------------------------
+
+_TOTALS_RE = re.compile(
+    r"annettiin\s+(\d+)\s+JAA\s+ääntä"
+    r"(?:\s*,\s*|\s+ja\s+)(\d+)\s+EI\s+ääntä"
+    r"(?:(?:\s*,\s*|\s+ja\s+)(\d+)\s+tyhjää\s+ääntä)?",
+    re.I,
+)
+_NAMELIST_RE = re.compile(r"JAA\s+äänestivät\b", re.I)
+_BOUNDARY_RE = re.compile(
+    r"JAA\s+äänestivät\b|Äänestyksessä\s+annettiin|Päätöshistoria|\bPäätös\b", re.I
+)
+_EI_RE = re.compile(r"EI\s+äänestivät\b", re.I)
+_TYHJA_RE = re.compile(r"Tyhjää\s+äänestivät\b", re.I)
+
+
+def _split_names(chunk: str) -> list[str]:
+    chunk = chunk.strip()
+    if not chunk:
+        return []
+    # A name never contains a period; cut trailing narrative at the first '.'.
+    dot = chunk.find(".")
+    if dot != -1:
+        chunk = chunk[:dot]
+    parts = re.split(r",\s*|\s+ja\s+", chunk)
+    return [re.sub(r"\s+", " ", p).strip() for p in parts if p.strip()]
+
+
+def parse_votes(text: str) -> list[dict]:
+    """Extract roll-call votes (nimenhuutoäänestys) from an item's visible text.
+
+    Each result has totals {jaa, ei, tyhja} and the named voter lists. Multiple votes per
+    item are returned in document order. Items decided `yksimielisesti` yield no votes.
+    """
+    totals = list(_TOTALS_RE.finditer(text))
+    namelists = list(_NAMELIST_RE.finditer(text))
+    boundaries = [m.start() for m in _BOUNDARY_RE.finditer(text)]
+
+    votes: list[dict] = []
+    for idx, nl in enumerate(namelists):
+        start = nl.end()
+        after = [b for b in boundaries if b > start]
+        block = text[start : min(after) if after else len(text)]
+
+        jaa_part, ei_part, tyhja_part = block, "", ""
+        m_ei = _EI_RE.search(block)
+        if m_ei:
+            jaa_part = block[: m_ei.start()]
+            rest = block[m_ei.end() :]
+            m_ty = _TYHJA_RE.search(rest)
+            if m_ty:
+                ei_part, tyhja_part = rest[: m_ty.start()], rest[m_ty.end() :]
+            else:
+                ei_part = rest
+
+        vote = {
+            "jaa": _split_names(jaa_part),
+            "ei": _split_names(ei_part),
+            "tyhja": _split_names(tyhja_part),
+        }
+        if idx < len(totals):
+            t = totals[idx]
+            vote["totals"] = {
+                "jaa": int(t.group(1)),
+                "ei": int(t.group(2)),
+                "tyhja": int(t.group(3)) if t.group(3) else 0,
+            }
+        votes.append(vote)
+    return votes
+
+
+# --- meeting item (meetingitem&id=M-n) ------------------------------------
+
+def _decision(text: str) -> str | None:
+    """The body's own decision line: the last standalone `Päätös` block before the
+    `Päätöshistoria` lineage (earlier `Päätös` mentions occur inside the käsittely narrative;
+    `Päätösehdotus` is not a standalone `Päätös` so it is not matched)."""
+    head = re.split(r"\bPäätöshistoria\b", text, maxsplit=1)[0]
+    parts = re.split(r"\bPäätös\b", head)
+    if len(parts) < 2:
+        return None
+    return re.sub(r"\s+", " ", parts[-1]).strip()[:1000] or None
+
+
+def parse_item(page: str) -> dict:
+    text = to_text(page)
+    votes = parse_votes(text)
+    decision = _decision(text)
+    return {
+        "title": _title(page),
+        "decision": decision,
+        "votes": votes,
+        "text": text,
+    }

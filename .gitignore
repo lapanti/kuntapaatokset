@@ -1,0 +1,16 @@
+# Cached HTTP responses (rebuildable from the portal)
+.cache/
+
+# Derived query DB (rebuilt from data/)
+db/
+*.sqlite
+
+# Attachments (agenda PDFs) — permalink-only for now; do not commit binaries
+data/**/attachments/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env

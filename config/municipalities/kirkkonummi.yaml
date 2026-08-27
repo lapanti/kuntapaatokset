@@ -1,0 +1,17 @@
+slug: kirkkonummi
+subdomain: kirkkonummi
+name: Kirkkonummen kunta
+
+# Councillor -> party roster for the 2025–2029 valtuusto term.
+# Roll-call minutes name voters as "Sukunimi Etunimi"; keys here may use either order.
+# Party codes: vihr, sdp, kok, ps, kesk, vas, rkp, kd, li.
+#
+# STUB — fill from the official valtuusto roster (kirkkonummi.fi / vaalit.fi) before
+# trusting party aggregates. Only the two seed entries below are filled, as widely-known
+# public figures; they still need confirming against the official roster like every other
+# name. Everything else is intentionally absent, so unmatched voters aggregate under
+# "tuntematon" rather than being guessed. Run `python -m kuntapaatokset meeting ...` to see
+# which names still need a party.
+roster:
+  "Lavanti Lauri": vihr    # confirm against official roster
+  "Purra Riikka": ps       # confirm against official roster
