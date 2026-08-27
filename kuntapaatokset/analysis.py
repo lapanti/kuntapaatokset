@@ -1,0 +1,189 @@
+"""Party-behavior analysis over crawled roll-call votes.
+
+Honesty constraint: in these minutes JAA/EI is defined per vote by the äänestysjärjestys
+(often pohjaehdotus vs vastaehdotus), so a raw "JAA" is NOT "in favor" in any global sense.
+Metrics here are therefore framing-independent:
+
+  - cohesion: how unified a party votes (share on its own majority side).
+  - agreement: how often two parties land on the *same* side — same-side is same-side
+    whatever JAA meant that day, so this reveals coalitions without interpreting the question.
+
+The contested-items list carries each decision's text and a permalink so the raw record can be
+read directly. Initiative (aloite) authorship — the other half of "what a party drove" — is
+not attributed yet (proposer parsing is future work); only voted items are analyzed here.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from itertools import combinations
+from pathlib import Path
+
+from .config import Municipality
+from .crawl import DATA_ROOT, load_roster
+from .roster import Roster
+
+REPORTS_ROOT = Path(__file__).resolve().parent.parent / "analysis" / "reports"
+
+
+def _load_meetings(muni: Municipality) -> list[dict]:
+    meetings = []
+    for path in sorted((DATA_ROOT / muni.slug / "meetings").rglob("*.json")):
+        meetings.append(json.loads(path.read_text(encoding="utf-8")))
+    return meetings
+
+
+def _vote_by_party(vote: dict, roster: Roster) -> dict[str, dict[str, int]]:
+    """{party: {jaa, ei, tyhja}} for one vote."""
+    by_party: dict[str, dict[str, int]] = defaultdict(lambda: {"jaa": 0, "ei": 0, "tyhja": 0})
+    for outcome in ("jaa", "ei", "tyhja"):
+        for name in vote.get(outcome, []):
+            by_party[roster.party(name) or "tuntematon"][outcome] += 1
+    return dict(by_party)
+
+
+def _side(counts: dict[str, int]) -> str | None:
+    """A party's majority side, ignoring blanks. None if tied or blanks-only."""
+    if counts["jaa"] > counts["ei"]:
+        return "JAA"
+    if counts["ei"] > counts["jaa"]:
+        return "EI"
+    return None
+
+
+def build_report(muni: Municipality) -> dict:
+    roster = load_roster(muni)
+    meetings = _load_meetings(muni)
+
+    party_cast: dict[str, dict[str, int]] = defaultdict(lambda: {"jaa": 0, "ei": 0, "tyhja": 0})
+    party_votes = defaultdict(int)          # roll calls a party took part in
+    cohesion_sum: dict[str, float] = defaultdict(float)
+    cohesion_n: dict[str, int] = defaultdict(int)
+    agree_same: dict[tuple, int] = defaultdict(int)
+    agree_total: dict[tuple, int] = defaultdict(int)
+    contested: list[dict] = []
+
+    n_votes = 0
+    for m in meetings:
+        for item in m["items"]:
+            for vi, vote in enumerate(item["votes"], 1):
+                n_votes += 1
+                by_party = _vote_by_party(vote, roster)
+                sides: dict[str, str] = {}
+                for party, counts in by_party.items():
+                    total = sum(counts.values())
+                    party_votes[party] += 1
+                    for o in ("jaa", "ei", "tyhja"):
+                        party_cast[party][o] += counts[o]
+                    if total >= 2:  # cohesion is meaningless for a lone voter
+                        cohesion_sum[party] += max(counts.values()) / total
+                        cohesion_n[party] += 1
+                    side = _side(counts)
+                    if side and party != "tuntematon":
+                        sides[party] = side
+                for a, b in combinations(sorted(sides), 2):
+                    agree_total[(a, b)] += 1
+                    agree_same[(a, b)] += sides[a] == sides[b]
+                contested.append({
+                    "date": m.get("date"),
+                    "body": m.get("body"),
+                    "section": item.get("ordinal"),
+                    "title": item.get("title"),
+                    "decision": item.get("decision"),
+                    "url": item.get("url"),
+                    "totals": vote.get("totals"),
+                    "vote_index": vi,
+                    "by_party": by_party,
+                })
+
+    parties = sorted(party_votes, key=lambda p: (p == "tuntematon", p))
+    party_rows = []
+    for p in parties:
+        n = cohesion_n[p]
+        party_rows.append({
+            "party": p,
+            "roll_calls": party_votes[p],
+            "cast": party_cast[p],
+            "cohesion": round(cohesion_sum[p] / n, 3) if n else None,
+        })
+    agreements = [
+        {"pair": pair, "same": agree_same[pair], "total": agree_total[pair],
+         "rate": round(agree_same[pair] / agree_total[pair], 3)}
+        for pair in sorted(agree_total, key=lambda k: -agree_total[k])
+    ]
+
+    dates = [m["date"] for m in meetings if m.get("date")]
+    return {
+        "municipality": muni.slug,
+        "meetings": len(meetings),
+        "date_range": [min(dates), max(dates)] if dates else None,
+        "roll_call_votes": n_votes,
+        "parties": party_rows,
+        "agreements": agreements,
+        "contested": contested,
+    }
+
+
+def render_markdown(report: dict) -> str:
+    L: list[str] = []
+    rng = report["date_range"]
+    L.append(f"# Puoluekäyttäytyminen — {report['municipality']}\n")
+    L.append(
+        f"{report['meetings']} kokousta"
+        + (f" ({rng[0]}–{rng[1]})" if rng else "")
+        + f", {report['roll_call_votes']} nimenhuutoäänestystä.\n"
+    )
+    L.append(
+        "> JAA/EI määräytyy äänestyskohtaisesti (usein pohja- vs. vastaehdotus), joten "
+        "yksittäinen JAA ei tarkoita \"puolesta\". Koheesio ja samanpuolisuus ovat "
+        "kehyksestä riippumattomia; tulkitse yksittäiset päätökset alla olevista linkeistä.\n"
+    )
+
+    L.append("## Puolueiden äänestysprofiili\n")
+    L.append("| Puolue | Äänestyksiä | JAA | EI | Tyhjä | Koheesio |")
+    L.append("|---|--:|--:|--:|--:|--:|")
+    for r in report["parties"]:
+        c = r["cast"]
+        coh = "—" if r["cohesion"] is None else f"{r['cohesion']:.2f}"
+        L.append(f"| {r['party']} | {r['roll_calls']} | {c['jaa']} | {c['ei']} | {c['tyhja']} | {coh} |")
+    L.append("")
+
+    if report["agreements"]:
+        L.append("## Puolueparien samanpuolisuus\n")
+        L.append("Kuinka usein kaksi puoluetta äänestivät samalle puolelle (kehyksestä riippumaton).\n")
+        L.append("| Pari | Sama / yht. | Osuus |")
+        L.append("|---|--:|--:|")
+        for a in report["agreements"]:
+            L.append(f"| {a['pair'][0]}–{a['pair'][1]} | {a['same']}/{a['total']} | {a['rate']:.0%} |")
+        L.append("")
+
+    L.append("## Äänestetyt asiat\n")
+    for c in report["contested"]:
+        head = f"### {c['date']} · {c['body']} · § {c['section']}"
+        if c["vote_index"] and c["vote_index"] > 1:
+            head += f" (äänestys {c['vote_index']})"
+        L.append(head)
+        L.append(f"**{(c['title'] or '').strip()}**\n")
+        t = c["totals"] or {}
+        L.append(f"Äänet: JAA {t.get('jaa')} · EI {t.get('ei')} · Tyhjä {t.get('tyhja')}\n")
+        breakdown = ", ".join(
+            f"{p}: {'/'.join(str(cc[o]) for o in ('jaa','ei','tyhja'))}"
+            for p, cc in sorted(c["by_party"].items())
+        )
+        L.append(f"Puolueittain (JAA/EI/Tyhjä): {breakdown}\n")
+        if c["decision"]:
+            L.append(f"Päätös: {c['decision']}\n")
+        if c["url"]:
+            L.append(f"[Lähde]({c['url']})\n")
+    return "\n".join(L) + "\n"
+
+
+def write_report(muni: Municipality) -> tuple[dict, Path]:
+    report = build_report(muni)
+    REPORTS_ROOT.mkdir(parents=True, exist_ok=True)
+    md_path = REPORTS_ROOT / f"{muni.slug}-party-behavior.md"
+    json_path = REPORTS_ROOT / f"{muni.slug}-party-behavior.json"
+    md_path.write_text(render_markdown(report), encoding="utf-8")
+    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return report, md_path

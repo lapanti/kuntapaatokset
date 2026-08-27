@@ -20,9 +20,12 @@ Walking skeleton. Working end-to-end:
 - `body` — crawl **all** meetings of one body (valtuusto, hallitus, a lautakunta),
   resumable. Handles valtuusto, hallitus and lautakunta alike — same parser, and votes in
   singular ("Tyhjää äänesti X") or plural, in either name order, all resolve.
+- `analyze` — party-behavior report over crawled roll-call votes (offline): per-party
+  profile + cohesion, a pairwise same-side agreement matrix (coalitions), and a browsable
+  list of contested items with decision text and permalinks. Writes `analysis/reports/`.
 
-Not built yet: viranhaltijapäätökset (`official_search`), a SQLite query layer, and the
-`analysis/` party-behavior reports.
+Not built yet: viranhaltijapäätökset (`official_search`), a SQLite query layer, and
+initiative (aloite) authorship attribution.
 
 ## Setup
 
@@ -46,6 +49,9 @@ python -m kuntapaatokset meeting -m kirkkonummi --id 20262253
 # Crawl a whole body: all of kunnanhallitus (id 2), or just the 5 most recent meetings
 python -m kuntapaatokset body -m kirkkonummi --id 2
 python -m kuntapaatokset body -m kirkkonummi --id 2 --limit 5
+
+# Party-behavior report over everything crawled so far
+python -m kuntapaatokset analyze -m kirkkonummi
 ```
 
 Output is written under `data/<municipality>/`:

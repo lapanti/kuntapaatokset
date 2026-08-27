@@ -11,6 +11,7 @@ import argparse
 import sys
 
 from . import config
+from .analysis import write_report
 from .crawl import crawl_bodies, crawl_body, crawl_meeting, crawl_roster, roster_coverage
 from .http import Fetcher
 
@@ -37,6 +38,10 @@ def main(argv: list[str] | None = None) -> int:
         "roster", parents=[common], help="build name->party roster from election open data"
     )
 
+    sub.add_parser(
+        "analyze", parents=[common], help="party-behavior report over crawled votes (offline)"
+    )
+
     args = parser.parse_args(argv)
     muni = config.load(args.municipality)
     fetcher = Fetcher(cache_dir=args.cache_dir)
@@ -60,6 +65,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"coverage on crawled meetings: {matched}/{total} voter names matched")
             for name in unmatched:
                 print(f"  UNMATCHED: {name}")
+
+    elif args.command == "analyze":
+        report, md_path = write_report(muni)
+        rng = report["date_range"]
+        span = f" ({rng[0]}–{rng[1]})" if rng else ""
+        print(f"{report['meetings']} meetings{span}, {report['roll_call_votes']} roll-call votes"
+              f" -> {md_path.relative_to(md_path.parents[2])}")
+        for r in report["parties"]:
+            c = r["cast"]
+            coh = "—" if r["cohesion"] is None else f"{r['cohesion']:.2f}"
+            print(f"  {r['party']:>11}: {r['roll_calls']:>2} votes  "
+                  f"JAA {c['jaa']:>2} / EI {c['ei']:>2} / TYHJÄ {c['tyhja']:>2}  cohesion {coh}")
 
     elif args.command == "body":
         summary = crawl_body(muni, fetcher, args.id, limit=args.limit, force=args.force)

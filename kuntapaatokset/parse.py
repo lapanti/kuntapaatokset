@@ -184,15 +184,21 @@ def parse_votes(text: str) -> list[dict]:
 
 # --- meeting item (meetingitem&id=M-n) ------------------------------------
 
+_DECISION_END_RE = re.compile(
+    r"\b(?:Selostus|Valmistelijat?|Käsittely|Muutoksenhaku|Lisätiedot|Liitteet|Esittelijä|Jakelu)\b"
+)
+
+
 def _decision(text: str) -> str | None:
     """The body's own decision line: the last standalone `Päätös` block before the
-    `Päätöshistoria` lineage (earlier `Päätös` mentions occur inside the käsittely narrative;
-    `Päätösehdotus` is not a standalone `Päätös` so it is not matched)."""
+    `Päätöshistoria` lineage, cut at the next section (Selostus, Valmistelijat, ...).
+    (`Päätösehdotus` is not a standalone `Päätös` so it is not matched.)"""
     head = re.split(r"\bPäätöshistoria\b", text, maxsplit=1)[0]
     parts = re.split(r"\bPäätös\b", head)
     if len(parts) < 2:
         return None
-    return re.sub(r"\s+", " ", parts[-1]).strip()[:1000] or None
+    tail = _DECISION_END_RE.split(parts[-1], maxsplit=1)[0]
+    return re.sub(r"\s+", " ", tail).strip()[:600] or None
 
 
 def parse_item(page: str) -> dict:
