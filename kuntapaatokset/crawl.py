@@ -52,13 +52,24 @@ def crawl_roster(muni: Municipality, fetcher: Fetcher) -> dict[str, str]:
     return roster
 
 
+def is_in_term(meeting: dict, muni: Municipality) -> bool:
+    """True for minutes (Pöytäkirja) whose date is within the roster's council term.
+    Party attribution is only valid here — the roster is one election's candidates."""
+    if meeting.get("doctype") != "Pöytäkirja":
+        return False
+    term_start = muni.election_term_start
+    return not (term_start and (meeting.get("date") or "") < term_start)
+
+
 def roster_coverage(muni: Municipality) -> tuple[int, list[str]]:
-    """Return (matched_count, unmatched_names) for every voter in already-crawled meetings."""
+    """Return (matched, unmatched) voter names across in-term crawled meetings only."""
     roster = load_roster(muni)
     names: set[str] = set()
     meetings_dir = DATA_ROOT / muni.slug / "meetings"
     for path in meetings_dir.rglob("*.json"):
         meeting = json.loads(path.read_text(encoding="utf-8"))
+        if not is_in_term(meeting, muni):
+            continue
         for item in meeting.get("items", []):
             for vote in item.get("votes", []):
                 for outcome in ("jaa", "ei", "tyhja"):

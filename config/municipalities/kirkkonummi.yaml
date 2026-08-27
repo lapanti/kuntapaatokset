@@ -8,6 +8,9 @@ name: Kirkkonummen kunta
 election:
   id: KV-2025
   municipality_code: "257"
+  # Council term this roster covers. Party attribution is only valid for meetings on/after
+  # this date; earlier meetings need their own term's roster (e.g. KV-2021 for 2021–2025).
+  term_start: "2025-06-01"
 
 # Manual name->party corrections applied on top of the election-derived roster (they win).
 # Use for mid-term party switches or naming variants the candidate file spells differently.

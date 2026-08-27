@@ -21,17 +21,29 @@ from itertools import combinations
 from pathlib import Path
 
 from .config import Municipality
-from .crawl import DATA_ROOT, load_roster
+from .crawl import DATA_ROOT, is_in_term, load_roster
 from .roster import Roster
 
 REPORTS_ROOT = Path(__file__).resolve().parent.parent / "analysis" / "reports"
 
 
-def _load_meetings(muni: Municipality) -> list[dict]:
-    meetings = []
+# Coalition percentages below this many shared votes are statistically meaningless.
+MIN_AGREE_N = 10
+
+
+def _load_meetings(muni: Municipality) -> tuple[list[dict], int]:
+    """In-term Pöytäkirja meetings, plus a count of meetings skipped as out-of-term.
+
+    Excludes agendas (Esityslista — no votes) and pre-term minutes (the roster is one
+    election's candidates, so party attribution outside its term would misattribute)."""
+    meetings, skipped = [], 0
     for path in sorted((DATA_ROOT / muni.slug / "meetings").rglob("*.json")):
-        meetings.append(json.loads(path.read_text(encoding="utf-8")))
-    return meetings
+        meeting = json.loads(path.read_text(encoding="utf-8"))
+        if is_in_term(meeting, muni):
+            meetings.append(meeting)
+        elif meeting.get("doctype") == "Pöytäkirja":
+            skipped += 1  # real minutes, but outside this roster's term
+    return meetings, skipped
 
 
 def _vote_by_party(vote: dict, roster: Roster) -> dict[str, dict[str, int]]:
@@ -54,7 +66,7 @@ def _side(counts: dict[str, int]) -> str | None:
 
 def build_report(muni: Municipality) -> dict:
     roster = load_roster(muni)
-    meetings = _load_meetings(muni)
+    meetings, skipped_out_of_term = _load_meetings(muni)
 
     party_cast: dict[str, dict[str, int]] = defaultdict(lambda: {"jaa": 0, "ei": 0, "tyhja": 0})
     party_votes = defaultdict(int)          # roll calls a party took part in
@@ -116,7 +128,10 @@ def build_report(muni: Municipality) -> dict:
     dates = [m["date"] for m in meetings if m.get("date")]
     return {
         "municipality": muni.slug,
+        "term_start": muni.election_term_start or None,
+        "roster_election": muni.election_id or None,
         "meetings": len(meetings),
+        "skipped_out_of_term": skipped_out_of_term,
         "date_range": [min(dates), max(dates)] if dates else None,
         "roll_call_votes": n_votes,
         "parties": party_rows,
@@ -130,10 +145,15 @@ def render_markdown(report: dict) -> str:
     rng = report["date_range"]
     L.append(f"# Puoluekäyttäytyminen — {report['municipality']}\n")
     L.append(
-        f"{report['meetings']} kokousta"
+        f"{report['meetings']} pöytäkirjaa"
         + (f" ({rng[0]}–{rng[1]})" if rng else "")
         + f", {report['roll_call_votes']} nimenhuutoäänestystä.\n"
     )
+    scope = f"Puolueet valtuustokauden {report.get('term_start')}– rosterista ({report.get('roster_election')})."
+    if report.get("skipped_out_of_term"):
+        scope += (f" {report['skipped_out_of_term']} aiemman kauden pöytäkirjaa jätetty pois "
+                  "(vaatii oman kautensa rosterin ennen puolueiden osoittamista).")
+    L.append("> " + scope + "\n")
     L.append(
         "> JAA/EI määräytyy äänestyskohtaisesti (usein pohja- vs. vastaehdotus), joten "
         "yksittäinen JAA ei tarkoita \"puolesta\". Koheesio ja samanpuolisuus ovat "
@@ -151,11 +171,14 @@ def render_markdown(report: dict) -> str:
 
     if report["agreements"]:
         L.append("## Puolueparien samanpuolisuus\n")
-        L.append("Kuinka usein kaksi puoluetta äänestivät samalle puolelle (kehyksestä riippumaton).\n")
+        L.append("Kuinka usein kaksi puoluetta äänestivät samalle puolelle (kehyksestä riippumaton). "
+                 f"† = alle {MIN_AGREE_N} yhteistä äänestystä, tilastollisesti epäluotettava. "
+                 "Menettelytapa-äänestykset (jatkokäsittely/palautus) lasketaan mukaan.\n")
         L.append("| Pari | Sama / yht. | Osuus |")
         L.append("|---|--:|--:|")
         for a in report["agreements"]:
-            L.append(f"| {a['pair'][0]}–{a['pair'][1]} | {a['same']}/{a['total']} | {a['rate']:.0%} |")
+            flag = " †" if a["total"] < MIN_AGREE_N else ""
+            L.append(f"| {a['pair'][0]}–{a['pair'][1]}{flag} | {a['same']}/{a['total']} | {a['rate']:.0%} |")
         L.append("")
 
     L.append("## Äänestetyt asiat\n")

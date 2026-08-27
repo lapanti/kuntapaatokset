@@ -22,6 +22,10 @@ class Municipality:
     name: str = ""
     election_id: str = ""
     election_municipality_code: str = ""
+    # First day of the council term this roster covers (ISO date). Party attribution is only
+    # valid for meetings on/after this date — a KV-2025 roster silently misattributes
+    # party-switchers on earlier meetings. Pre-term meetings need their own term's roster.
+    election_term_start: str = ""
     # Manual name->party corrections that win over the election-derived roster
     # (e.g. a mid-term party switch, or a naming variant not in the candidate file).
     roster_overrides: dict[str, str] = field(default_factory=dict)
@@ -52,5 +56,6 @@ def load(slug_or_path: str) -> Municipality:
         name=data.get("name", ""),
         election_id=election.get("id", ""),
         election_municipality_code=str(election.get("municipality_code", "")),
+        election_term_start=str(election.get("term_start", "")),
         roster_overrides=data.get("roster_overrides") or {},
     )
