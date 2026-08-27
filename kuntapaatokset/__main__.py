@@ -56,13 +56,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {b['id']:>7}  {b['name']}")
 
     elif args.command == "roster":
-        roster = crawl_roster(muni, fetcher)
-        print(f"{len(roster)} candidates ({muni.election_id}, code {muni.election_municipality_code})"
-              f" -> data/{muni.slug}/roster.json")
+        built = crawl_roster(muni, fetcher)
+        for election, roster in built.items():
+            print(f"  {election} (code {muni.municipality_code}): {len(roster)} candidates"
+                  f" -> data/{muni.slug}/roster-{election}.json")
         matched, unmatched = roster_coverage(muni)
         total = matched + len(unmatched)
         if total:
-            print(f"coverage on crawled meetings: {matched}/{total} voter names matched")
+            print(f"coverage on crawled in-term meetings: {matched}/{total} voter names matched")
             for name in unmatched:
                 print(f"  UNMATCHED: {name}")
 

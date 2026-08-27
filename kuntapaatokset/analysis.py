@@ -21,7 +21,7 @@ from itertools import combinations
 from pathlib import Path
 
 from .config import Municipality
-from .crawl import DATA_ROOT, is_in_term, load_roster
+from .crawl import DATA_ROOT, is_in_term, load_rosters, roster_for_meeting
 from .roster import Roster
 
 REPORTS_ROOT = Path(__file__).resolve().parent.parent / "analysis" / "reports"
@@ -65,7 +65,7 @@ def _side(counts: dict[str, int]) -> str | None:
 
 
 def build_report(muni: Municipality) -> dict:
-    roster = load_roster(muni)
+    rosters = load_rosters(muni)
     meetings, skipped_out_of_term = _load_meetings(muni)
 
     party_cast: dict[str, dict[str, int]] = defaultdict(lambda: {"jaa": 0, "ei": 0, "tyhja": 0})
@@ -78,6 +78,7 @@ def build_report(muni: Municipality) -> dict:
 
     n_votes = 0
     for m in meetings:
+        roster = roster_for_meeting(muni, rosters, m) or Roster({})
         for item in m["items"]:
             for vi, vote in enumerate(item["votes"], 1):
                 n_votes += 1
@@ -128,8 +129,7 @@ def build_report(muni: Municipality) -> dict:
     dates = [m["date"] for m in meetings if m.get("date")]
     return {
         "municipality": muni.slug,
-        "term_start": muni.election_term_start or None,
-        "roster_election": muni.election_id or None,
+        "terms": [{"election": t.election, "start": t.start} for t in muni.terms],
         "meetings": len(meetings),
         "skipped_out_of_term": skipped_out_of_term,
         "date_range": [min(dates), max(dates)] if dates else None,
@@ -149,10 +149,12 @@ def render_markdown(report: dict) -> str:
         + (f" ({rng[0]}–{rng[1]})" if rng else "")
         + f", {report['roll_call_votes']} nimenhuutoäänestystä.\n"
     )
-    scope = f"Puolueet valtuustokauden {report.get('term_start')}– rosterista ({report.get('roster_election')})."
+    terms = report.get("terms") or []
+    term_str = ", ".join(f"{t['election']} ({t['start']}–)" for t in terms) or "ei rosteria"
+    scope = f"Puolueet osoitettu kunkin kokouksen valtuustokauden rosterista: {term_str}."
     if report.get("skipped_out_of_term"):
-        scope += (f" {report['skipped_out_of_term']} aiemman kauden pöytäkirjaa jätetty pois "
-                  "(vaatii oman kautensa rosterin ennen puolueiden osoittamista).")
+        scope += (f" {report['skipped_out_of_term']} pöytäkirjaa jätetty pois "
+                  "(edeltää tunnettuja valtuustokausia).")
     L.append("> " + scope + "\n")
     L.append(
         "> JAA/EI määräytyy äänestyskohtaisesti (usein pohja- vs. vastaehdotus), joten "

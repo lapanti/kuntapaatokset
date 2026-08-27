@@ -2,15 +2,20 @@ slug: kirkkonummi
 subdomain: kirkkonummi
 name: Kirkkonummen kunta
 
-# Roster is built from election open data (tulospalvelu.vaalit.fi), keyed by municipality
-# code, via `python -m kuntapaatokset roster -m kirkkonummi` -> data/kirkkonummi/roster.json.
-# Kirkkonummi's municipality code is 257; the 2025 municipal election is KV-2025.
-election:
-  id: KV-2025
-  municipality_code: "257"
-  # Council term this roster covers. Party attribution is only valid for meetings on/after
-  # this date; earlier meetings need their own term's roster (e.g. KV-2021 for 2021–2025).
-  term_start: "2025-06-01"
+# Municipality code is stable across elections (Kirkkonummi = 257).
+municipality_code: "257"
+
+# Council terms, newest first. Each term's roster is built from that election's open data
+# (tulospalvelu.vaalit.fi) via `python -m kuntapaatokset roster -m kirkkonummi`. A meeting is
+# attributed with the roster of the term whose `start` is the latest on/before its date, so a
+# councillor who switched parties between terms is attributed correctly per meeting.
+# Term starts: 2025 council sat 2025-06-01; 2021 council sat 2021-08-01 (election postponed to
+# June 2021 due to COVID). Meetings before the earliest term get no party attribution.
+terms:
+  - election: KV-2025
+    start: "2025-06-01"
+  - election: KV-2021
+    start: "2021-08-01"
 
 # Manual name->party corrections applied on top of the election-derived roster (they win).
 # Use for mid-term party switches or naming variants the candidate file spells differently.

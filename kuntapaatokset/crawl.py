@@ -21,15 +21,24 @@ def _write_json(path: Path, obj: dict | list) -> Path:
     return path
 
 
-def roster_path(muni: Municipality) -> Path:
-    return DATA_ROOT / muni.slug / "roster.json"
+def roster_path(muni: Municipality, election: str) -> Path:
+    return DATA_ROOT / muni.slug / f"roster-{election}.json"
 
 
-def load_roster(muni: Municipality) -> Roster:
-    """Roster = election-derived `roster.json` merged with manual overrides (overrides win)."""
-    path = roster_path(muni)
-    generated = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    return Roster({**generated, **muni.roster_overrides})
+def load_rosters(muni: Municipality) -> dict[str, Roster]:
+    """Per-term rosters keyed by election id, each merged with manual overrides."""
+    rosters: dict[str, Roster] = {}
+    for term in muni.terms:
+        path = roster_path(muni, term.election)
+        generated = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        rosters[term.election] = Roster({**generated, **muni.roster_overrides})
+    return rosters
+
+
+def roster_for_meeting(muni: Municipality, rosters: dict[str, Roster], meeting: dict) -> Roster | None:
+    """The roster of the meeting's council term, or None if the date predates every term."""
+    term = muni.term_for_date(meeting.get("date"))
+    return rosters.get(term.election) if term else None
 
 
 def crawl_bodies(muni: Municipality, fetcher: Fetcher) -> list[dict]:
@@ -41,50 +50,56 @@ def crawl_bodies(muni: Municipality, fetcher: Fetcher) -> list[dict]:
     return bodies
 
 
-def crawl_roster(muni: Municipality, fetcher: Fetcher) -> dict[str, str]:
-    """Build `data/<muni>/roster.json` (name->party) from election open data."""
-    if not muni.election_id or not muni.election_municipality_code:
-        raise ValueError(
-            f"{muni.slug}: set election.id and election.municipality_code in the config"
-        )
-    roster = build_roster(fetcher, muni.election_id, muni.election_municipality_code)
-    _write_json(roster_path(muni), roster)
-    return roster
+def crawl_roster(muni: Municipality, fetcher: Fetcher) -> dict[str, dict[str, str]]:
+    """Build one roster per term: `data/<muni>/roster-<election>.json` from election data."""
+    if not muni.municipality_code or not muni.terms:
+        raise ValueError(f"{muni.slug}: set municipality_code and terms[] in the config")
+    built: dict[str, dict[str, str]] = {}
+    for term in muni.terms:
+        roster = build_roster(fetcher, term.election, muni.municipality_code)
+        _write_json(roster_path(muni, term.election), roster)
+        built[term.election] = roster
+    return built
 
 
 def is_in_term(meeting: dict, muni: Municipality) -> bool:
-    """True for minutes (Pöytäkirja) whose date is within the roster's council term.
-    Party attribution is only valid here — the roster is one election's candidates."""
+    """True for minutes (Pöytäkirja) whose date falls in a known council term — the only
+    meetings where party attribution is valid (each roster is one election's candidates)."""
     if meeting.get("doctype") != "Pöytäkirja":
         return False
-    term_start = muni.election_term_start
-    return not (term_start and (meeting.get("date") or "") < term_start)
+    return muni.term_for_date(meeting.get("date")) is not None
 
 
 def roster_coverage(muni: Municipality) -> tuple[int, list[str]]:
-    """Return (matched, unmatched) voter names across in-term crawled meetings only."""
-    roster = load_roster(muni)
-    names: set[str] = set()
-    meetings_dir = DATA_ROOT / muni.slug / "meetings"
-    for path in meetings_dir.rglob("*.json"):
+    """Return (matched, unmatched) distinct voter names across in-term meetings, each checked
+    against its own term's roster (so a party-switcher isn't matched by the wrong term). A name
+    unmatched in any of its meetings counts as unmatched."""
+    rosters = load_rosters(muni)
+    seen: set[str] = set()
+    unmatched: set[str] = set()
+    for path in (DATA_ROOT / muni.slug / "meetings").rglob("*.json"):
         meeting = json.loads(path.read_text(encoding="utf-8"))
         if not is_in_term(meeting, muni):
             continue
+        roster = roster_for_meeting(muni, rosters, meeting)
         for item in meeting.get("items", []):
             for vote in item.get("votes", []):
                 for outcome in ("jaa", "ei", "tyhja"):
-                    names.update(vote.get(outcome, []))
-    unmatched = sorted(n for n in names if roster.party(n) is None)
-    return len(names) - len(unmatched), unmatched
+                    for name in vote.get(outcome, []):
+                        seen.add(name)
+                        if not (roster and roster.party(name) is not None):
+                            unmatched.add(name)
+    return len(seen) - len(unmatched), sorted(unmatched)
 
 
 def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
     """Crawl one meeting and all its agenda items, attaching party tallies to votes."""
-    roster = load_roster(muni)
     meeting_url = muni.url(page="meeting", id=meeting_id)
     meeting = parse_meeting(fetcher.get(meeting_url))
     meeting["id"] = meeting_id
     meeting["url"] = meeting_url
+    # Attribute with the roster of this meeting's council term (None if it predates all terms).
+    roster = roster_for_meeting(muni, load_rosters(muni), meeting) or Roster({})
 
     for item in meeting["items"]:
         item_url = muni.url(page="meetingitem", id=item["id"])
