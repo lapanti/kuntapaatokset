@@ -20,4 +20,7 @@ terms:
 # Manual name->party corrections applied on top of the election-derived roster (they win).
 # Use for mid-term party switches or naming variants the candidate file spells differently.
 # Roll-call minutes name voters as "Sukunimi Etunimi".
-roster_overrides: {}
+roster_overrides:
+  # Minutes spell her "Presnukhina Anna"; the candidate file (both terms) has "Presnukhina
+  # Anja", vihr. Same person — a minutes spelling variant.
+  "Presnukhina Anna": vihr

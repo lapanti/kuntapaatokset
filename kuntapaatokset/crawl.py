@@ -111,13 +111,17 @@ def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict
             vote["parties"] = {
                 outcome: roster.tally(vote[outcome]) for outcome in ("jaa", "ei", "tyhja")
             }
-            # Integrity guard: named lists are paired positionally with the stated totals,
-            # so a count-only or differently phrased vote can silently misattach. Flag any
-            # vote whose parsed names don't match its totals rather than writing bad data.
+            # Integrity guard. The named lists are authoritative (analysis counts names, not
+            # the summary). Cross-check against the stated totals: JAA/EI must agree. Older
+            # summary lines sometimes omit the tyhjä count while still naming the tyhjä voters
+            # — reconcile that by completing the total from the names, don't flag it. Flag only
+            # a real JAA/EI disagreement (e.g. two names run together by a missing comma).
             totals = vote.get("totals")
             if totals:
                 lengths = {k: len(vote[k]) for k in ("jaa", "ei", "tyhja")}
-                if lengths != totals:
+                if lengths["jaa"] == totals["jaa"] and lengths["ei"] == totals["ei"]:
+                    totals["tyhja"] = lengths["tyhja"]  # complete an omitted tyhjä total
+                elif lengths != totals:
                     vote["suspect"] = True
                     print(
                         f"  WARNING {item['id']} vote {vi}: names {lengths} != totals {totals}",

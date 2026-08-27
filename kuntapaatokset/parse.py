@@ -121,22 +121,26 @@ _TOTALS_RE = re.compile(
 )
 _NAMELIST_RE = re.compile(rf"JAA\s+{_VERB}\b", re.I)
 _BOUNDARY_RE = re.compile(
-    rf"JAA\s+{_VERB}\b|Äänestyksessä\s+annettiin|Päätöshistoria|\bPäätös\b", re.I
+    rf"JAA\s+{_VERB}\b|Äänestyksessä\s+annettiin|Päätöshistoria|\bPäätös\b|\bPoissa\b", re.I
 )
 _EI_RE = re.compile(rf"EI\s+{_VERB}\b", re.I)
 _TYHJA_RE = re.compile(rf"Tyhj(?:ää|ä)\s+{_VERB}\b", re.I)
 
 
 def _split_names(chunk: str) -> list[str]:
-    chunk = chunk.strip()
-    if not chunk:
-        return []
-    # A name never contains a period; cut trailing narrative at the first '.'.
-    dot = chunk.find(".")
-    if dot != -1:
-        chunk = chunk[:dot]
-    parts = re.split(r",\s*|\s+ja\s+", chunk)
-    return [re.sub(r"\s+", " ", p).strip() for p in parts if p.strip()]
+    """Split one outcome's voter list into names, tolerating older-minutes formatting:
+    a "JAA äänestivät:" colon, per-voter parentheticals ("(suullisesti)", a correction note),
+    a trailing "Poissa: …" absentee list, `;` separators, and narrative after the list-ending
+    period. Names appear as "Sukunimi Etunimi" or "Etunimi Sukunimi"; the roster matches both."""
+    chunk = re.sub(r"\([^)]*\)", " ", chunk)              # drop per-voter annotations
+    chunk = re.split(r"\bPoissa\b", chunk, maxsplit=1)[0]  # drop absentee list
+    chunk = re.split(r"\.\s", chunk, maxsplit=1)[0]        # drop narrative after the list
+    names = []
+    for part in re.split(r"[,;]|\s+ja\s+", chunk):
+        name = re.sub(r"\s+", " ", part).strip(" :;,.\t")
+        if name:
+            names.append(name)
+    return names
 
 
 def parse_votes(text: str) -> list[dict]:
