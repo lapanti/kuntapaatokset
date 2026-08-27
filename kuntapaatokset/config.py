@@ -20,7 +20,11 @@ class Municipality:
     slug: str
     subdomain: str
     name: str = ""
-    roster: dict[str, str] = field(default_factory=dict)
+    election_id: str = ""
+    election_municipality_code: str = ""
+    # Manual name->party corrections that win over the election-derived roster
+    # (e.g. a mid-term party switch, or a naming variant not in the candidate file).
+    roster_overrides: dict[str, str] = field(default_factory=dict)
 
     @property
     def base_url(self) -> str:
@@ -41,9 +45,12 @@ def load(slug_or_path: str) -> Municipality:
     if not path.exists():
         raise FileNotFoundError(f"No municipality config for {slug_or_path!r} (looked in {CONFIG_ROOT})")
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    election = data.get("election") or {}
     return Municipality(
         slug=data.get("slug", path.stem),
         subdomain=data["subdomain"],
         name=data.get("name", ""),
-        roster=data.get("roster") or {},
+        election_id=election.get("id", ""),
+        election_municipality_code=str(election.get("municipality_code", "")),
+        roster_overrides=data.get("roster_overrides") or {},
     )

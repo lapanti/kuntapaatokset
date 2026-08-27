@@ -11,7 +11,7 @@ import argparse
 import sys
 
 from . import config
-from .crawl import crawl_bodies, crawl_meeting
+from .crawl import crawl_bodies, crawl_meeting, crawl_roster, roster_coverage
 from .http import Fetcher
 
 
@@ -29,6 +29,10 @@ def main(argv: list[str] | None = None) -> int:
     p_meeting = sub.add_parser("meeting", parents=[common], help="crawl one meeting and its items")
     p_meeting.add_argument("--id", required=True, help="meeting id, e.g. 20262253")
 
+    sub.add_parser(
+        "roster", parents=[common], help="build name->party roster from election open data"
+    )
+
     args = parser.parse_args(argv)
     muni = config.load(args.municipality)
     fetcher = Fetcher(cache_dir=args.cache_dir)
@@ -41,6 +45,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(bodies)} bodies for {muni.slug}:")
         for b in bodies:
             print(f"  {b['id']:>7}  {b['name']}")
+
+    elif args.command == "roster":
+        roster = crawl_roster(muni, fetcher)
+        print(f"{len(roster)} candidates ({muni.election_id}, code {muni.election_municipality_code})"
+              f" -> data/{muni.slug}/roster.json")
+        matched, unmatched = roster_coverage(muni)
+        total = matched + len(unmatched)
+        if total:
+            print(f"coverage on crawled meetings: {matched}/{total} voter names matched")
+            for name in unmatched:
+                print(f"  UNMATCHED: {name}")
 
     elif args.command == "meeting":
         meeting = crawl_meeting(muni, fetcher, args.id)

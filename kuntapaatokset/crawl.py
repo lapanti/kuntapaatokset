@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .config import Municipality
+from .elections import build_roster
 from .http import Fetcher
 from .parse import parse_bodies, parse_item, parse_meeting
 from .roster import Roster
@@ -20,6 +21,17 @@ def _write_json(path: Path, obj: dict | list) -> Path:
     return path
 
 
+def roster_path(muni: Municipality) -> Path:
+    return DATA_ROOT / muni.slug / "roster.json"
+
+
+def load_roster(muni: Municipality) -> Roster:
+    """Roster = election-derived `roster.json` merged with manual overrides (overrides win)."""
+    path = roster_path(muni)
+    generated = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return Roster({**generated, **muni.roster_overrides})
+
+
 def crawl_bodies(muni: Municipality, fetcher: Fetcher) -> list[dict]:
     url = muni.url(page="meeting_frames")
     bodies = parse_bodies(fetcher.get(url))
@@ -29,9 +41,35 @@ def crawl_bodies(muni: Municipality, fetcher: Fetcher) -> list[dict]:
     return bodies
 
 
+def crawl_roster(muni: Municipality, fetcher: Fetcher) -> dict[str, str]:
+    """Build `data/<muni>/roster.json` (name->party) from election open data."""
+    if not muni.election_id or not muni.election_municipality_code:
+        raise ValueError(
+            f"{muni.slug}: set election.id and election.municipality_code in the config"
+        )
+    roster = build_roster(fetcher, muni.election_id, muni.election_municipality_code)
+    _write_json(roster_path(muni), roster)
+    return roster
+
+
+def roster_coverage(muni: Municipality) -> tuple[int, list[str]]:
+    """Return (matched_count, unmatched_names) for every voter in already-crawled meetings."""
+    roster = load_roster(muni)
+    names: set[str] = set()
+    meetings_dir = DATA_ROOT / muni.slug / "meetings"
+    for path in meetings_dir.rglob("*.json"):
+        meeting = json.loads(path.read_text(encoding="utf-8"))
+        for item in meeting.get("items", []):
+            for vote in item.get("votes", []):
+                for outcome in ("jaa", "ei", "tyhja"):
+                    names.update(vote.get(outcome, []))
+    unmatched = sorted(n for n in names if roster.party(n) is None)
+    return len(names) - len(unmatched), unmatched
+
+
 def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
     """Crawl one meeting and all its agenda items, attaching party tallies to votes."""
-    roster = Roster(muni.roster)
+    roster = load_roster(muni)
     meeting_url = muni.url(page="meeting", id=meeting_id)
     meeting = parse_meeting(fetcher.get(meeting_url))
     meeting["id"] = meeting_id

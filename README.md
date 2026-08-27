@@ -11,6 +11,8 @@ party members in other oncloudos municipalities against their own public records
 
 Walking skeleton. Working end-to-end:
 
+- `roster` — build a name->party roster from **election open data**, keyed by municipality
+  code (no hand-typing; see below).
 - `bodies` — crawl the list of decision-making bodies (toimielimet).
 - `meeting` — crawl one meeting and every agenda item (pykälä), extracting decisions and
   **named roll-call votes** (nimenhuutoäänestys), then tally each vote by party via the
@@ -29,7 +31,10 @@ pip install -r requirements.txt   # requests + PyYAML (both often already presen
 ## Use
 
 ```bash
-# List Kirkkonummi's ~30 bodies
+# Build the name->party roster from election open data (once per election)
+python -m kuntapaatokset roster -m kirkkonummi
+
+# List Kirkkonummi's bodies
 python -m kuntapaatokset bodies -m kirkkonummi
 
 # Crawl one valtuusto meeting (09.03.2026 — contains the Pride-flagging roll call)
@@ -59,16 +64,29 @@ pass `--force` to refetch.
 
 ## Roster and party attribution
 
-Roll-call minutes record votes as prose: *"JAA äänestivät Lavanti Lauri, …; EI äänestivät …"*.
-`config/municipalities/<slug>.yaml` maps each councillor to a party; that join is what turns
-named votes into party behavior. **The roster ships as a 2-entry stub**, so party aggregates
-are effectively empty until it is filled — the two seed names are well-known public figures,
-not a cited roster. Unmatched voters aggregate under `tuntematon` rather than being guessed.
-Fill the roster from the official valtuusto list before trusting any party aggregate.
+Roll-call minutes record votes as prose: *"JAA äänestivät Lavanti Lauri, …; EI äänestivät …"* —
+names only, **no party**. The oncloudos portal never carries party affiliation (attendance
+lists give name + role, nothing more), so party comes from an external source.
 
-Sourcing the roster by hand does not scale to other municipalities. Before the full crawl,
-decide whether valtuutettu→ryhmä can be lifted from the portal itself (attendance lists,
-valtuustoryhmä pages) so the next municipality is cheap to wire up.
+That source is **Finnish election open data** from the Ministry of Justice
+(`tulospalvelu.vaalit.fi`): one national candidate file per election (`_ehd_maa`) lists every
+candidate with their party, for all 308 municipalities. `python -m kuntapaatokset roster`
+downloads it, filters to the municipality's code, and writes `data/<muni>/roster.json`
+(name -> party). This is what makes the tool cheap to reuse: **a new municipality needs only
+its `subdomain` and `municipality_code`** — no hand-typed roster.
+
+Mapping every *candidate* (not just elected members) is deliberate: valtuusto votes are cast
+by elected councillors and their deputies (varavaltuutetut), all of whom are candidates, so
+the candidate list covers every possible voter. On Kirkkonummi's 2026 roll calls this gives
+**100% coverage** (every voter name resolves to a party). The `roster` command prints
+coverage against already-crawled meetings and lists any unmatched names.
+
+`roster_overrides` in the municipality config apply on top and win — use them for mid-term
+party switches or a name the candidate file spells differently. Anything still unmatched
+aggregates under `tuntematon` rather than being guessed.
+
+Caveat: election data is an election-day snapshot. Mid-term defections, resignations, and
+deputies who joined later are corrected via `roster_overrides`, not by the base file.
 
 ## Analytical honesty
 
@@ -80,6 +98,13 @@ officer (not political) decisions: a separate stream with no party dimension.
 
 ## Adding a municipality
 
-Create `config/municipalities/<slug>.yaml` with the `subdomain` and a roster, then run the
-same commands with `-m <slug>`. Works for oncloudos/Dynasty portals; other portal families
+Create `config/municipalities/<slug>.yaml` with the `subdomain` and the `election`
+(`id` + `municipality_code`), then:
+
+```bash
+python -m kuntapaatokset roster -m <slug>   # roster from election data, by code
+python -m kuntapaatokset bodies -m <slug>
+```
+
+No hand-typed roster needed. Works for oncloudos/Dynasty portals; other portal families
 (Tweb, CaseM) would need a separate fetch/parse adapter.

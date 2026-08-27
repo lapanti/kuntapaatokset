@@ -56,3 +56,18 @@ class Fetcher:
         text = resp.text
         cached.write_text(text, encoding="utf-8")
         return text
+
+    def get_bytes(self, url: str, *, force: bool = False) -> bytes:
+        """Return raw response bytes for `url` (for binary downloads like ZIPs)."""
+        cached = self._cache_path(url).with_suffix(".bin")
+        if cached.exists() and not force:
+            return cached.read_bytes()
+
+        wait = self.min_interval - (time.monotonic() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        resp = self._session.get(url, timeout=self.timeout)
+        self._last_request = time.monotonic()
+        resp.raise_for_status()
+        cached.write_bytes(resp.content)
+        return resp.content
