@@ -11,7 +11,8 @@ import re
 
 
 def normalize(name: str) -> str:
-    return re.sub(r"\s+", " ", name).strip().lower()
+    # Drop periods so a middle initial matches with or without it ("Sinisalo Pekka M." == "…M").
+    return re.sub(r"\s+", " ", name.replace(".", "")).strip().lower()
 
 
 class Roster:

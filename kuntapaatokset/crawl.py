@@ -25,14 +25,31 @@ def roster_path(muni: Municipality, election: str) -> Path:
     return DATA_ROOT / muni.slug / f"roster-{election}.json"
 
 
-def load_rosters(muni: Municipality) -> dict[str, Roster]:
-    """Per-term rosters keyed by election id, each merged with manual overrides."""
-    rosters: dict[str, Roster] = {}
+def load_term_maps(muni: Municipality) -> dict[str, dict[str, str]]:
+    """Raw name->party maps per election id (no overrides, no fallback)."""
+    maps: dict[str, dict[str, str]] = {}
     for term in muni.terms:
         path = roster_path(muni, term.election)
-        generated = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        rosters[term.election] = Roster({**generated, **muni.roster_overrides})
-    return rosters
+        maps[term.election] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return maps
+
+
+def load_rosters(muni: Municipality) -> dict[str, Roster]:
+    """Per-term rosters. Each is layered: the meeting term's own candidates win, then a
+    fall-back to every term's candidates merged, then manual overrides on top.
+
+    The fallback covers people who serve across a term boundary — e.g. the 2021-term hallitus
+    keeps meeting into mid-2025 until the new one is appointed, so 2025-term meetings contain
+    2021 councillors. It is switcher-safe: a party-switcher is present in their own term's map
+    (which wins), so fallback is only ever consulted for names absent from the meeting's term."""
+    maps = load_term_maps(muni)
+    merged: dict[str, str] = {}
+    for term in reversed(muni.terms):  # oldest first; own-term map re-applied on top below
+        merged.update(maps[term.election])
+    return {
+        term.election: Roster({**merged, **maps[term.election], **muni.roster_overrides})
+        for term in muni.terms
+    }
 
 
 def roster_for_meeting(muni: Municipality, rosters: dict[str, Roster], meeting: dict) -> Roster | None:

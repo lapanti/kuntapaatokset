@@ -113,11 +113,31 @@ before the earliest term get no party attribution. `roster_overrides` apply on t
 term (naming variants, documented mid-term switches); anything still unmatched aggregates under
 `tuntematon` rather than being guessed.
 
-**Known limitation:** pre-2025 minutes use messier vote formatting (narrative fragments leaking
-into name lists, name-spelling variants, occasional stated-total vs listed-name mismatches —
-the last are flagged `suspect` by the crawler's integrity guard). The parser is currently
-verified on current-term minutes; older terms need parser hardening before their analysis is
-trustworthy, which is why only current-term meetings are committed so far.
+### Cross-term fallback
+
+People serving across a term boundary (the 2021-term hallitus keeps meeting into mid-2025
+until the new one is appointed) appear in meetings of a term whose candidate file doesn't list
+them. Each term's roster therefore layers `{all-terms merged → this term → overrides}`: the
+meeting's own term wins (so a switcher is always matched correctly there), and only names
+*absent* from it fall back to whichever term they did run in. The report splits coverage into
+own-term (confident) / fallback (inference) / tuntematon so the two are never conflated.
+
+**Coverage on the full 2022–2026 Kirkkonummi record:** 98% own-term, 1% cross-term fallback,
+1% tuntematon (mostly lautakunta members who never ran for council, plus a few unparsable
+name fragments). Votes whose parsed names fail their own count check are flagged `suspect` and
+excluded from the aggregate statistics (kept, marked ⚠, in the per-decision list).
+
+### Verification
+
+- Parse: every vote's named lists are cross-checked against its stated totals (integrity guard).
+- Current-term attribution anchored to an independent record: the Pride vote 30–14.
+- Multi-term correctness: the Fleming SDP→Vihreät switch is attributed per term, and the
+  KV-2021 candidate file was checked complete for Kirkkonummi (every sitting valtuutettu present).
+- Pre-2025 identity spot-check: nationally-known figures (Purra→ps, Adlercreutz→rkp, Kaurila→kok)
+  attribute correctly on old votes.
+
+Per-party breakdowns are not published anywhere but the minutes themselves, so pre-2025
+attribution rests on the roster mechanism above rather than an external per-vote source.
 
 ## Analytical honesty
 

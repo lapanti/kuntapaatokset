@@ -21,7 +21,7 @@ from itertools import combinations
 from pathlib import Path
 
 from .config import Municipality
-from .crawl import DATA_ROOT, is_in_term, load_rosters, roster_for_meeting
+from .crawl import DATA_ROOT, is_in_term, load_rosters, load_term_maps, roster_for_meeting
 from .roster import Roster
 
 REPORTS_ROOT = Path(__file__).resolve().parent.parent / "analysis" / "reports"
@@ -65,7 +65,11 @@ def _side(counts: dict[str, int]) -> str | None:
 
 
 def build_report(muni: Municipality) -> dict:
-    rosters = load_rosters(muni)
+    rosters = load_rosters(muni)  # layered: own term + cross-term fallback
+    # Own-term-only rosters (with overrides) to distinguish confident own-term matches from
+    # fallback inference in the coverage breakdown.
+    term_maps = load_term_maps(muni)
+    own_rosters = {e: Roster({**m, **muni.roster_overrides}) for e, m in term_maps.items()}
     meetings, skipped_out_of_term = _load_meetings(muni)
 
     party_cast: dict[str, dict[str, int]] = defaultdict(lambda: {"jaa": 0, "ei": 0, "tyhja": 0})
@@ -75,14 +79,39 @@ def build_report(muni: Municipality) -> dict:
     agree_same: dict[tuple, int] = defaultdict(int)
     agree_total: dict[tuple, int] = defaultdict(int)
     contested: list[dict] = []
+    coverage = {"own": 0, "fallback": 0, "tuntematon": 0}
 
-    n_votes = 0
+    n_votes = n_suspect = 0
     for m in meetings:
-        roster = roster_for_meeting(muni, rosters, m) or Roster({})
+        term = muni.term_for_date(m.get("date"))
+        roster = rosters.get(term.election) if term else None
+        own = own_rosters.get(term.election) if term else None
         for item in m["items"]:
             for vi, vote in enumerate(item["votes"], 1):
                 n_votes += 1
-                by_party = _vote_by_party(vote, roster)
+                by_party = _vote_by_party(vote, roster or Roster({}))
+                # coverage split: own-term match vs cross-term fallback vs unresolved
+                for outcome in ("jaa", "ei", "tyhja"):
+                    for name in vote.get(outcome, []):
+                        if own and own.party(name):
+                            coverage["own"] += 1
+                        elif roster and roster.party(name):
+                            coverage["fallback"] += 1
+                        else:
+                            coverage["tuntematon"] += 1
+                contested.append({
+                    "date": m.get("date"), "body": m.get("body"),
+                    "section": item.get("ordinal"), "title": item.get("title"),
+                    "decision": item.get("decision"), "url": item.get("url"),
+                    "totals": vote.get("totals"), "vote_index": vi,
+                    "suspect": bool(vote.get("suspect")), "by_party": by_party,
+                })
+                # A suspect vote has a name list that failed its own count check (a run-together
+                # name, a leaked fragment) — keep it browsable above, but exclude it from the
+                # aggregate party statistics it would distort.
+                if vote.get("suspect"):
+                    n_suspect += 1
+                    continue
                 sides: dict[str, str] = {}
                 for party, counts in by_party.items():
                     total = sum(counts.values())
@@ -98,27 +127,18 @@ def build_report(muni: Municipality) -> dict:
                 for a, b in combinations(sorted(sides), 2):
                     agree_total[(a, b)] += 1
                     agree_same[(a, b)] += sides[a] == sides[b]
-                contested.append({
-                    "date": m.get("date"),
-                    "body": m.get("body"),
-                    "section": item.get("ordinal"),
-                    "title": item.get("title"),
-                    "decision": item.get("decision"),
-                    "url": item.get("url"),
-                    "totals": vote.get("totals"),
-                    "vote_index": vi,
-                    "by_party": by_party,
-                })
 
     parties = sorted(party_votes, key=lambda p: (p == "tuntematon", p))
     party_rows = []
     for p in parties:
         n = cohesion_n[p]
+        # "tuntematon" is a bag of unrelated unresolved voters — a cohesion figure is meaningless.
+        cohesion = None if p == "tuntematon" else (round(cohesion_sum[p] / n, 3) if n else None)
         party_rows.append({
             "party": p,
             "roll_calls": party_votes[p],
             "cast": party_cast[p],
-            "cohesion": round(cohesion_sum[p] / n, 3) if n else None,
+            "cohesion": cohesion,
         })
     agreements = [
         {"pair": pair, "same": agree_same[pair], "total": agree_total[pair],
@@ -134,6 +154,8 @@ def build_report(muni: Municipality) -> dict:
         "skipped_out_of_term": skipped_out_of_term,
         "date_range": [min(dates), max(dates)] if dates else None,
         "roll_call_votes": n_votes,
+        "suspect_votes_excluded": n_suspect,
+        "coverage": coverage,
         "parties": party_rows,
         "agreements": agreements,
         "contested": contested,
@@ -160,6 +182,16 @@ def render_markdown(report: dict) -> str:
         "> JAA/EI määräytyy äänestyskohtaisesti (usein pohja- vs. vastaehdotus), joten "
         "yksittäinen JAA ei tarkoita \"puolesta\". Koheesio ja samanpuolisuus ovat "
         "kehyksestä riippumattomia; tulkitse yksittäiset päätökset alla olevista linkeistä.\n"
+    )
+    cov = report.get("coverage") or {}
+    cov_tot = sum(cov.values()) or 1
+    L.append(
+        f"> Puolueosuvuus: {cov.get('own',0)} omalta kaudelta ({100*cov.get('own',0)/cov_tot:.0f}%), "
+        f"{cov.get('fallback',0)} kausirajan yli päätellen ({100*cov.get('fallback',0)/cov_tot:.0f}%, "
+        f"kausien vaihdoksen yli palvelevat), {cov.get('tuntematon',0)} tuntematon "
+        f"({100*cov.get('tuntematon',0)/cov_tot:.0f}%, mm. lautakuntien ei-ehdokkaat). "
+        f"{report.get('suspect_votes_excluded',0)} epävarmaa äänestystä jätetty pois "
+        "koontiluvuista (mukana alla, merkitty ⚠).\n"
     )
 
     L.append("## Puolueiden äänestysprofiili\n")
@@ -188,6 +220,8 @@ def render_markdown(report: dict) -> str:
         head = f"### {c['date']} · {c['body']} · § {c['section']}"
         if c["vote_index"] and c["vote_index"] > 1:
             head += f" (äänestys {c['vote_index']})"
+        if c.get("suspect"):
+            head += " ⚠"
         L.append(head)
         L.append(f"**{(c['title'] or '').strip()}**\n")
         t = c["totals"] or {}
