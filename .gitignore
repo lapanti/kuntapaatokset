@@ -8,6 +8,10 @@ db/
 # Attachments (agenda PDFs) — permalink-only for now; do not commit binaries
 data/**/attachments/
 
+# Narrative analysis reports are delivered to the user as claude.ai Artifacts, not tracked.
+# The machine backbones they build on (party-behavior.*, issues-scaffold.*) stay tracked.
+analysis/reports/*-issues-parties-drive.md
+
 # Python
 __pycache__/
 *.pyc
