@@ -14,6 +14,7 @@ from . import config
 from .analysis import write_report
 from .crawl import crawl_bodies, crawl_body, crawl_meeting, crawl_roster, roster_coverage
 from .http import Fetcher
+from .issues import write_scaffold
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,6 +41,11 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser(
         "analyze", parents=[common], help="party-behavior report over crawled votes (offline)"
+    )
+
+    sub.add_parser(
+        "issues", parents=[common],
+        help="deterministic issue/theme scaffold for the 'what parties drive' report (offline)"
     )
 
     args = parser.parse_args(argv)
@@ -82,6 +88,17 @@ def main(argv: list[str] | None = None) -> int:
         if inits:
             print(f"initiatives ({len(report.get('initiatives') or [])}): "
                   + ", ".join(f"{p} {n}" for p, n in inits.items()))
+
+    elif args.command == "issues":
+        scaffold, md_path = write_scaffold(muni)
+        rng = scaffold["date_range"]
+        span = f" ({rng[0]}–{rng[1]})" if rng else ""
+        print(f"issue scaffold{span}: {scaffold['roll_call_votes']} roll-call votes, "
+              f"{len(scaffold['theme_taxonomy'])} themes -> {md_path.relative_to(md_path.parents[2])}")
+        print("  votes per theme (machine-suggested tags, review before use):")
+        for theme, n in scaffold["votes_per_theme"].items():
+            ini = scaffold["initiatives_per_theme"].get(theme, 0)
+            print(f"    {theme:>34}: {n:>3} votes, {ini:>2} initiatives")
 
     elif args.command == "body":
         summary = crawl_body(muni, fetcher, args.id, limit=args.limit, force=args.force)
