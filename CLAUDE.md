@@ -65,6 +65,13 @@ backbones they build on (`*-party-behavior.*`, `*-issues-scaffold.*`) stay track
 
 ## Where to go
 
+- **Read one meeting or decision** → `python3 -m kuntapaatokset show meeting --id <meeting or item id> [--votes] [--names]`
+  and `show find [--body <slug>] [--since <date>] [--title <text>]`. Strictly offline: it reads
+  `data/<muni>/meetings/` and never constructs a Fetcher, so it is the right entry point when an
+  agent needs a decision and must not refetch the Dynasty page. It prints raw JAA/EI/TYHJÄ counts,
+  the per-party split, `⚠` on parser-flagged votes and a permalink per item — it never labels a
+  side. If the meeting is not on disk, it prints the crawl command instead of fetching. The other
+  repos are pointed here by a guard rule that blocks WebFetch of `kirkkonummi.oncloudos.com`.
 - **Build or update the dataset** → the `/update-dataset` skill (`.claude/skills/update-dataset/`).
   Create-from-nothing and the update flow (resumable crawls, `--force`, new terms, verification).
 - **Write the "issues parties drive" report** → the `/issues-report` skill
