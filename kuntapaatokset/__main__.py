@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config
+from . import config, show
 from .analysis import write_report
 from .crawl import crawl_bodies, crawl_body, crawl_meeting, crawl_roster, roster_coverage
 from .http import Fetcher
@@ -48,8 +48,14 @@ def main(argv: list[str] | None = None) -> int:
         help="deterministic issue/theme scaffold for the 'what parties drive' report (offline)"
     )
 
+    show.add_parsers(sub, common)
+
     args = parser.parse_args(argv)
     muni = config.load(args.municipality)
+
+    if args.command == "show":
+        return show.run(muni, args)  # offline: never constructs a Fetcher
+
     fetcher = Fetcher(cache_dir=args.cache_dir)
     if args.force:
         _orig = fetcher.get
