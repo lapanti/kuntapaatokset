@@ -80,6 +80,10 @@ def build_report(muni: Municipality) -> dict:
     agree_total: dict[tuple, int] = defaultdict(int)
     contested: list[dict] = []
     coverage = {"own": 0, "fallback": 0, "tuntematon": 0}
+    # How many roll calls have a sourced äänestysjärjestys. Reported alongside every directional
+    # output so a reader can see how much of the record supports a directional reading at all.
+    direction_coverage = {"parsed": 0, "agent": 0, "unresolved": 0}
+    direction_kinds: dict[str, int] = defaultdict(int)
 
     n_votes = n_suspect = 0
     for m in meetings:
@@ -99,12 +103,21 @@ def build_report(muni: Municipality) -> dict:
                             coverage["fallback"] += 1
                         else:
                             coverage["tuntematon"] += 1
+                direction = vote.get("direction")
+                if direction:
+                    direction_coverage[
+                        "agent" if direction.get("source") == "agent" else "parsed"
+                    ] += 1
+                    direction_kinds[direction.get("kind") or "unknown"] += 1
+                else:
+                    direction_coverage["unresolved"] += 1
                 contested.append({
                     "date": m.get("date"), "body": m.get("body"),
                     "section": item.get("ordinal"), "title": item.get("title"),
                     "decision": item.get("decision"), "url": item.get("url"),
                     "totals": vote.get("totals"), "vote_index": vi,
                     "suspect": bool(vote.get("suspect")), "by_party": by_party,
+                    "direction": direction,
                 })
                 # A suspect vote has a name list that failed its own count check (a run-together
                 # name, a leaked fragment) — keep it browsable above, but exclude it from the
@@ -184,6 +197,8 @@ def build_report(muni: Municipality) -> dict:
         "roll_call_votes": n_votes,
         "suspect_votes_excluded": n_suspect,
         "coverage": coverage,
+        "direction_coverage": direction_coverage,
+        "direction_kinds": dict(sorted(direction_kinds.items())),
         "parties": party_rows,
         "agreements": agreements,
         "initiatives": sorted(initiatives.values(), key=lambda r: (r["date"] or "", r["ref"])),
@@ -226,6 +241,19 @@ def render_markdown(report: dict) -> str:
         f"{report.get('suspect_votes_excluded',0)} epävarmaa äänestystä jätetty pois "
         "koontiluvuista (mukana alla, merkitty ⚠).\n"
     )
+
+    dcov = report.get("direction_coverage") or {}
+    dtot = sum(dcov.values())
+    if dtot:
+        kinds = report.get("direction_kinds") or {}
+        kind_str = ", ".join(f"{k} {v}" for k, v in kinds.items()) or "–"
+        L.append(
+            f"> Äänestysjärjestys luettu {dcov.get('parsed',0)} äänestyksestä koneellisesti ja "
+            f"{dcov.get('agent',0)} tarkistettuna; {dcov.get('unresolved',0)} jäi auki "
+            f"({100*dcov.get('unresolved',0)/dtot:.0f}%). Vain luetut kertovat, mitä JAA ja EI "
+            f"kyseisessä äänestyksessä tarkoittivat — auki jääneistä suuntaa ei voi päätellä. "
+            f"Laji: {kind_str}.\n"
+        )
 
     L.append("## Puolueiden äänestysprofiili\n")
     L.append("| Puolue | Äänestyksiä | JAA | EI | Tyhjä | Koheesio |")
