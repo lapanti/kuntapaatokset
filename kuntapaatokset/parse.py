@@ -215,6 +215,113 @@ def parse_votes(text: str) -> list[dict]:
     return votes
 
 
+# --- item sections ---------------------------------------------------------
+
+# Item pages are Word/Aspose exports: no headings, no per-section classes, only `-aw-tabstop`
+# spacer spans. Sections are delimited by these labels and nothing else, so the set has to be
+# closed — the flattened text holds 963 distinct label-shaped strings, and all but these are
+# päätöshistoria stage headers, content lines and name+party lines.
+#
+# Kirkkonummi is bilingual, so every label has a Swedish spelling in the record (`Beslut` 208
+# items, `Behandling` 137, `Redogörelse` 125). The `P‰‰tˆs` spellings are the mac_roman
+# mojibake; `repair_encoding` normally removes them before we get here, and they are listed so
+# that a page where the repair bails still sections.
+SECTION_LABELS: dict[str, str] = {
+    "Päätösehdotus": "paatosehdotus",
+    "Beslutsförslag": "paatosehdotus",
+    "P‰‰tˆsehdotus": "paatosehdotus",
+    "Päätös": "paatos",
+    "Beslut": "paatos",
+    "P‰‰tˆs": "paatos",
+    "Käsittely": "kasittely",
+    "Behandling": "kasittely",
+    "K‰sittely": "kasittely",
+    "Selostus": "selostus",
+    "Redogörelse": "selostus",
+    "Valmistelijat": "valmistelija",
+    "Valmistelija": "valmistelija",
+    "Beredare": "valmistelija",
+    "Esittelijä": "esittelija",
+    "Föredragande": "esittelija",
+    "Esittelij‰": "esittelija",
+    "Liitteet": "liitteet",
+    "Liite": "liitteet",
+    "Oheismateriaali": "oheismateriaali",
+    "Tiedoksi": "tiedoksi",
+    "För kännedom": "tiedoksi",
+    "Sovelletut oikeusohjeet": "oikeusohjeet",
+    "Lisäselvitykset": "lisaselvitykset",
+}
+
+# Longest first so `Päätösehdotus` beats `Päätös` and `Liitteet` beats `Liite`. The trailing
+# guard is the word boundary `\b` cannot express against Finnish agglutination: it is what stops
+# `Päätös` matching inside `Päätöshistoria`, and the leading guard stops a label matching
+# mid-word.
+_SECTION_RE = re.compile(
+    r"(?<![A-Za-zÅÄÖåäö])("
+    + "|".join(re.escape(s) for s in sorted(SECTION_LABELS, key=len, reverse=True))
+    + r")(?![a-zåäöA-ZÅÄÖ])"
+)
+
+# Sections that repeat and should be joined rather than resolved to one occurrence.
+_CONCAT_SECTIONS = {"liitteet", "oheismateriaali"}
+
+# Page furniture that trails the last section. Two layouts exist: most pages close the content
+# with `<div class="footer">`, which `content_region` cuts, but some omit it and put the
+# navigation block *after* the body instead — on those, scoping alone leaves the chrome
+# attached to the final section. Cutting each segment here handles both, and is safe because
+# the other layout's navigation sits before the first label and so is never inside a segment.
+_CHROME_RE = re.compile(
+    r"Navigointi\s+Edellinen asia|Muutoksenhakuohje|Kokousasia PDF-muodossa|Kokousasia \(pdf"
+)
+
+
+def content_region(page: str) -> str:
+    """The page's own content, without the surrounding chrome.
+
+    `<div class="data">` ... `<div class="footer">` brackets the item body. Slicing here is
+    what removes the `Navigointi Edellinen asia | Seuraava asia`, `Muutoksenhakuohje (pdf ...)`
+    and `©` fragments structurally, rather than by chasing terminators — those fragments are
+    what contaminate 1220 of the 3813 stored decisions today.
+    """
+    start = page.find('class="data"')
+    if start < 0:
+        return page
+    end = page.find('class="footer"', start)
+    return page[start:end] if end > start else page[start:]
+
+
+def parse_sections(text: str) -> dict[str, str]:
+    """Split one item's own-body text into its labelled sections.
+
+    `text` must already be the body's own handling — split off the `Päätöshistoria` lineage
+    first, or the earlier lautakunta/kunnanhallitus stages overwrite the current body's
+    sections with their own.
+
+    Where a label occurs more than once, `paatos` takes the last (matching the long-standing
+    `_decision` behaviour, since the body's own decision follows its deliberation), attachment
+    lists concatenate, and anything else takes the first.
+    """
+    marks = [(m.start(), m.end(), SECTION_LABELS[m.group(1)]) for m in _SECTION_RE.finditer(text)]
+    sections: dict[str, str] = {}
+    for i, (_, label_end, key) in enumerate(marks):
+        stop = marks[i + 1][0] if i + 1 < len(marks) else len(text)
+        body = _CHROME_RE.split(text[label_end:stop], maxsplit=1)[0]
+        body = re.sub(r"\s+", " ", body).strip(" :. ")
+        if not body:
+            continue
+        if key in _CONCAT_SECTIONS and key in sections:
+            sections[key] = f"{sections[key]}\n{body}"
+        elif key == "paatos" or key not in sections:
+            sections[key] = body
+    return sections
+
+
+def count_labels(text: str, key: str) -> int:
+    """How many times `key`'s label opens a section — for flagging ambiguous items."""
+    return sum(1 for m in _SECTION_RE.finditer(text) if SECTION_LABELS[m.group(1)] == key)
+
+
 # --- meeting item (meetingitem&id=M-n) ------------------------------------
 
 _DECISION_END_RE = re.compile(
