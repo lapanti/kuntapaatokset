@@ -322,6 +322,133 @@ def count_labels(text: str, key: str) -> int:
     return sum(1 for m in _SECTION_RE.finditer(text) if SECTION_LABELS[m.group(1)] == key)
 
 
+# --- attachments -----------------------------------------------------------
+
+# Attachments live in a captioned table. Two layouts exist: the newer one puts the number in a
+# `prefix` span and the size in a `filesize` span, the older one puts the number in its own `td`
+# and gives no size. Scoping to the captioned table covers both, and is what separates real
+# attachments from the `Muutoksenhakuohje` / `Kokousasia` chrome PDFs — those are the same kind
+# of `../kokous/*.PDF` link but sit outside the table, and every item has them.
+# Hrefs are relative and resolved against the item URL by the caller. Binaries are never
+# downloaded — permalink and title only.
+_ATTACH_TABLE_RE = re.compile(
+    r"<caption[^>]*>\s*(Liitteet|Liite|Oheismateriaali)\s*</caption>(.*?)</table>", re.S | re.I
+)
+_ATTACH_LINK_RE = re.compile(
+    r"<a[^>]+href=['\"]([^'\"]*kokous/[^'\"]+)['\"][^>]*>(.*?)</a>"
+    r"(?:\s*<br\s*/?>\s*<span class=['\"]filesize['\"]>\(([^)]*)\)</span>)?",
+    re.S | re.I,
+)
+_PREFIX_SPAN_RE = re.compile(r"<span class=['\"]prefix['\"]>([^<]*)</span>", re.I)
+
+
+def parse_attachments(page: str) -> list[dict]:
+    """Attachment references (title, relative href, size) from the item's captioned tables."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for caption, table in _ATTACH_TABLE_RE.findall(page):
+        group = "oheismateriaali" if caption.lower().startswith("oheis") else "liite"
+        for href, inner, size in _ATTACH_LINK_RE.findall(table):
+            if href in seen:
+                continue
+            seen.add(href)
+            prefix_m = _PREFIX_SPAN_RE.search(inner)
+            title = _PREFIX_SPAN_RE.sub("", inner)
+            out.append(
+                {
+                    "group": group,
+                    "prefix": html.unescape(prefix_m.group(1)).strip() if prefix_m else None,
+                    "title": re.sub(r"\s+", " ", html.unescape(_TAG.sub("", title))).strip()
+                    or None,
+                    "href": href,
+                    "size": size.strip() or None,
+                }
+            )
+    return out
+
+
+# --- proposals made during handling ---------------------------------------
+
+_NAME = r"[A-ZÅÄÖ][\wåäö-]+ [A-ZÅÄÖ][\wåäö-]+"
+
+# What each proposal noun means, longest stem first. `muutos`/`vasta` are the same move — a
+# counter-proposal against the pohjaehdotus — while the rest are procedural moves that still
+# carry substance (a palautus valmisteluun names what should change before the item returns).
+_PROPOSAL_KINDS = [
+    ("poydallepanoehdotus", r"pöydällepano|pöydalle|pöydälle"),
+    ("palautusehdotus", r"palautus"),
+    ("evastysehdotus", r"evästys|evästyks"),
+    ("jatkokasittelyehdotus", r"jatkok[aä]sittely"),
+    ("vastaehdotus", r"muutos|vasta|lisäys"),
+]
+
+# "…keskustelun aikana jäsen Ari Harinen on jättänyt seuraavan muutosehdotuksen: <text>"
+_PROPOSAL_RE = re.compile(
+    rf"(?:jäsen|valtuutettu|Valtuutettu)?\s*({_NAME})\s+"
+    r"(?:on\s+|oli\s+)?(?:jättän\w+|tehnyt|teki|jätti|esitti|ehdotti)\s+"
+    r"(?:seuraava\w*\s+)?"
+    r"(\w*(?:muutos|vasta|palautus|evästys|pöydällepano|jatkok[aä]sittely|lisäys)\w*)"
+    r"\s*:?\s*(.{0,900}?)"
+    r"(?=\s*(?:Puheenjohtaja|Äänestyk|Äänestys|Ensimmäise|Päätös|$))",
+    re.S,
+)
+
+# "…ne, jotka kannattavat Jenny Mäkisen vastaehdotusta…" — the order sentence names the
+# proposer in the genitive even where no introduction sentence was minuted. Gives a proposer
+# without any text, which is still a sourced party position.
+_PROPOSAL_GENITIVE_RE = re.compile(
+    rf"({_NAME}?n|[A-ZÅÄÖ][\wåäö-]+n)\s+"
+    r"(\w*(?:muutos|vasta|palautus|evästys|pöydällepano)\w*)"
+)
+
+
+def _proposal_kind(noun: str) -> str | None:
+    for kind, pattern in _PROPOSAL_KINDS:
+        if re.search(pattern, noun, re.I):
+            return kind
+    return None
+
+
+def parse_proposals(kasittely: str | None) -> list[dict]:
+    """Proposals made during the body's handling of an item.
+
+    Best-effort and null-safe: the minutes are prose and the clerking varies, so a miss yields
+    nothing rather than a guess. `text` is None where only the äänestysjärjestys named the
+    proposer (genitive form) and no introduction sentence was minuted.
+
+    Procedural moves are extracted on the same footing as substantive ones. A
+    `palautus valmisteluun evästyksin` states what the majority wanted changed, which is a
+    position, not a scheduling note.
+    """
+    if not kasittely:
+        return []
+    out: list[dict] = []
+    seen: set[tuple[str | None, str]] = set()
+    for name, noun, text in _PROPOSAL_RE.findall(kasittely):
+        kind = _proposal_kind(noun)
+        if not kind:
+            continue
+        body = re.sub(r"\s+", " ", text).strip(" :.") or None
+        key = (name, kind)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"proposer": name, "kind": kind, "text": body})
+    for genitive, noun in _PROPOSAL_GENITIVE_RE.findall(kasittely):
+        kind = _proposal_kind(noun)
+        if not kind:
+            continue
+        # Strip the genitive -n so the name can be matched against the roster.
+        name = genitive[:-1]
+        if any(name in (p["proposer"] or "") or (p["proposer"] or "") in name for p in out):
+            continue
+        if (name, kind) in seen:
+            continue
+        seen.add((name, kind))
+        out.append({"proposer": name, "kind": kind, "text": None})
+    return out
+
+
 # --- meeting item (meetingitem&id=M-n) ------------------------------------
 
 _DECISION_END_RE = re.compile(
