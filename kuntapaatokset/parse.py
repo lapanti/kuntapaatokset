@@ -36,6 +36,34 @@ def _title(page: str) -> str:
     return html.unescape(m.group(1)).strip() if m else ""
 
 
+# --- encoding repair -------------------------------------------------------
+
+# Pages that declare ISO-8859-1 were cached through chardet's `mac_roman` guess (see
+# http.py `_pick_encoding`), which renders `Päätös` as `P‰‰tˆs`. Re-encoding with mac_roman
+# recovers the original wire bytes, which then decode correctly as latin-1.
+_DECLARES_LATIN1 = re.compile(r"charset=[\"']?\s*(?:iso-?8859-1|latin-?1)", re.I)
+# A label that only appears once the text is decoded correctly. Used to confirm the repair
+# actually helped rather than assuming it did.
+_GOOD_LABEL = re.compile(r"Päätös|Käsittely|Esittelijä|Beslut|Behandling")
+
+
+def repair_encoding(page: str) -> str:
+    """Undo the historical mac_roman mis-decode on already-cached pages.
+
+    Self-validating and idempotent: the repair is kept only when it introduces a canonical
+    section label the original lacked. A page that is already correct (including one fetched
+    after the http.py fix, which declares the same charset) therefore passes through
+    untouched, and so does one where re-encoding would lose characters.
+    """
+    if not _DECLARES_LATIN1.search(page[:2048]) or _GOOD_LABEL.search(page):
+        return page
+    try:
+        repaired = page.encode("mac_roman").decode("iso-8859-1")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return page
+    return repaired if _GOOD_LABEL.search(repaired) else page
+
+
 # --- bodies (meeting_frames) ----------------------------------------------
 
 _BODY_RE = re.compile(r"page=meetings&id=(\d+)'>([^<]+)</a>", re.I)
@@ -88,6 +116,7 @@ def _iso_date(fi_date: str) -> str:
 
 
 def parse_meeting(page: str) -> dict:
+    page = repair_encoding(page)
     title = _title(page)
     meta = _META_RE.search(title)
     items = []
@@ -267,6 +296,7 @@ def parse_initiative(text: str, title: str) -> dict | None:
 
 
 def parse_item(page: str) -> dict:
+    page = repair_encoding(page)
     text = to_text(page)
     # Votes and decision belong to THIS body's handling, which precedes `Päätöshistoria`
     # (the lineage of earlier lautakunta/kunnanhallitus stages). Parsing the whole item
