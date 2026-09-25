@@ -10,7 +10,7 @@ from urllib.parse import urljoin
 
 from .config import Municipality
 from .elections import build_roster
-from .http import Fetcher
+from .http import Fetcher, cache_path
 from .parse import parse_bodies, parse_body_page, parse_initiative, parse_item, parse_meeting
 from .roster import Roster
 
@@ -267,6 +267,64 @@ def crawl_body(
         "skipped": skipped,
         "items_with_votes": vote_items,
     }
+
+
+def reparse(
+    muni: Municipality,
+    *,
+    cache_dir: str = ".cache",
+    body: str | None = None,
+    limit: int | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Re-derive every item's fields from the cached pages, without touching the network.
+
+    The crawler stored only a title, a lossy decision and the vote tallies, so the section
+    texts have to be backfilled across the whole record. Every cached response is still on
+    disk, which makes this a local reparse rather than a re-crawl: at one request per second,
+    4429 items would otherwise be over an hour of load on a public portal for data already
+    held.
+
+    Offline by design — no Fetcher is constructed, so a cache miss is reported and counted
+    rather than silently fetched. Idempotent: every field is re-derived from the page, so a
+    second run writes the same bytes.
+    """
+    rosters = load_rosters(muni)
+    root = DATA_ROOT / muni.slug / "meetings"
+    paths = sorted(root.glob(f"{body}/*.json" if body else "*/*.json"))
+    if limit:
+        paths = paths[-limit:]
+
+    stats = {"meetings": 0, "items": 0, "misses": 0, "written": 0, "unchanged": 0}
+    missing: list[str] = []
+    for path in paths:
+        meeting = json.loads(path.read_text(encoding="utf-8"))
+        roster = roster_for_meeting(muni, rosters, meeting) or Roster({})
+        for item in meeting.get("items", []):
+            item_url = muni.url(page="meetingitem", id=item["id"])
+            cached = cache_path(cache_dir, item_url)
+            if not cached.exists():
+                stats["misses"] += 1
+                missing.append(item["id"])
+                continue
+            apply_item(item, cached.read_text(encoding="utf-8"), item_url, roster)
+            stats["items"] += 1
+        stats["meetings"] += 1
+        after = json.dumps(meeting, ensure_ascii=False, indent=2)
+        if after == path.read_text(encoding="utf-8"):
+            stats["unchanged"] += 1
+        elif not dry_run:
+            _write_json(path, meeting)
+            stats["written"] += 1
+
+    if missing:
+        shown = ", ".join(missing[:10]) + ("..." if len(missing) > 10 else "")
+        print(
+            f"{len(missing)} items not in {cache_dir} ({shown})\n"
+            f"  crawl them first: python -m kuntapaatokset body -m {muni.slug} --id <body id>",
+            file=sys.stderr,
+        )
+    return stats
 
 
 def _slug(name: str) -> str:

@@ -12,7 +12,14 @@ import sys
 
 from . import config, show
 from .analysis import write_report
-from .crawl import crawl_bodies, crawl_body, crawl_meeting, crawl_roster, roster_coverage
+from .crawl import (
+    crawl_bodies,
+    crawl_body,
+    crawl_meeting,
+    crawl_roster,
+    reparse,
+    roster_coverage,
+)
 from .http import Fetcher
 from .issues import write_scaffold
 
@@ -48,6 +55,14 @@ def main(argv: list[str] | None = None) -> int:
         help="deterministic issue/theme scaffold for the 'what parties drive' report (offline)"
     )
 
+    p_reparse = sub.add_parser(
+        "reparse", parents=[common],
+        help="re-derive item fields from cached pages, no network (offline)"
+    )
+    p_reparse.add_argument("--body", default=None, help="only this body slug under data/*/meetings/")
+    p_reparse.add_argument("--limit", type=int, default=None, help="only the most recent N meetings")
+    p_reparse.add_argument("--dry-run", action="store_true", help="report, write nothing")
+
     show.add_parsers(sub, common)
 
     args = parser.parse_args(argv)
@@ -55,6 +70,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "show":
         return show.run(muni, args)  # offline: never constructs a Fetcher
+
+    if args.command == "reparse":
+        # Also offline: reads .cache/ only, so a missing page is an error, never a fetch.
+        stats = reparse(
+            muni, cache_dir=args.cache_dir, body=args.body, limit=args.limit,
+            dry_run=args.dry_run,
+        )
+        print(
+            f"{stats['meetings']} meetings, {stats['items']} items reparsed; "
+            f"{stats['written']} files written, {stats['unchanged']} unchanged, "
+            f"{stats['misses']} cache misses"
+        )
+        return 1 if stats["misses"] else 0
 
     fetcher = Fetcher(cache_dir=args.cache_dir)
     if args.force:
