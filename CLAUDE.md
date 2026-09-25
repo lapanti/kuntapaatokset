@@ -18,8 +18,10 @@ is a tree of JSON files under `data/<municipality>/`, plus generated reports und
   imply a directional position from a vote without having read that vote's actual proposal/decision
   text. Framing-independent metrics (cohesion, same-side agreement, initiative authorship) are safe;
   directional claims are not, unless sourced. **Where that source now exists**, it is
-  `votes[].direction` with its verbatim `evidence` quote — 134 of 167 roll calls. For the other 33
-  the order could not be read, and a directional claim about them is unavailable, not just shaky.
+  `votes[].direction` with its verbatim `evidence` quote — 155 of 167 roll calls. For the other 12
+  the minutes state no voting order, so a directional claim about them is unavailable, not just
+  shaky; `README.md` names those four items. Never write a `direction` override for them: there is
+  no quote to attach, because the record is silent.
 - **Never impute a vote.** Where the minutes record no roll call (items pass *yksimielisesti*),
   party positions come only from signed initiatives, presenter proposals, and dissents — never from
   a guessed vote.

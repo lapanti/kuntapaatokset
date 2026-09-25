@@ -70,11 +70,29 @@ rationale             a procedural move's stated reason, from Käsittely only
 winner                "jaa" | "ei" | null      source  "parsed" | "agent"
 ```
 
-Two deliberate refusals to guess. A side is normalized only on an explicit marker — everything
-else stays `other`. And where the number of order sentences does not equal the number of votes,
-**every** direction on that item is null: index-aligning across a gap would attach one round's
-meaning to another round's tally. That costs 33 of 167 votes, and it is the right side to err
-on. Coverage: 134 of 167 roll calls resolved, reported by `analyze`.
+An order is paired with the vote it governs through the **tally sentence** that follows it
+("Äänestyksessä annettiin 41 JAA ääntä ja 10 EI ääntä"), because `parse_votes` built that vote's
+`totals` from the same sentence. Both sequences run in document order, so the pairing walks them
+forward together: the tally must match *and* the position must advance. That is stricter than
+positional alignment — verified by the minutes' own numbers rather than assumed — and the tally
+is appended to `evidence` so a reader can check it. Positional alignment survives only as a
+fallback for orders whose tally is phrased unparseably.
+
+A side is normalized only on an explicit marker; everything else stays `other`. Ambiguity always
+resolves to null rather than a guess.
+
+**Coverage: 155 of 167 roll calls** (`analyze` reports it). The remaining 12 are not a parser
+backlog — they are what the minutes do not say, and no override should invent them:
+
+| item | rounds | why |
+|---|--:|---|
+| `20221238-5` Kaavoitusohjelma 2023–2027 | 4 | 11 orders minuted for 12 rounds; the tallies stop pairing after round 8 |
+| `20221183-7` Asiakasmaksuohjeen muutokset | 4 | the tally is spelled out in words — "JAA-ääniä annettiin kahdeksan ja ja EI-ääniä kolme" — so there are no numbers to join on |
+| `20221238-10` Vastaus aloitteisiin 6/2022 | 2 | one order for three rounds, with no "each point separately" marker to extend it |
+| `20221291-8` Talousarvio 2023 | 2 | 4 orders minuted for 6 rounds |
+
+Where an order *is* stated in prose the parser cannot read, that is a parser fix. Where the
+minutes state no order at all, `unresolved` is the permanent and correct answer.
 
 **Procedural votes are not discarded.** `palautus valmisteluun evästyksin` — return to
 preparation *with instructions* — is the dominant procedural form, and the evästykset state
