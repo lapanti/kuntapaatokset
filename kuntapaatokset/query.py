@@ -138,8 +138,6 @@ def build_bundle(
             item_theme = classify_theme(item.get("title"), item.get("decision"))
             if theme and item_theme != theme:
                 continue
-            if item.get("text_encoding") == "repaired":
-                repaired_items += 1
 
             base = {
                 "id": item["id"],
@@ -156,64 +154,100 @@ def build_bundle(
             rows = []
             for index, vote in enumerate(item.get("votes") or [], 1):
                 direction = vote.get("direction")
-                if vote.get("suspect"):
-                    suspect_votes += 1
-                if direction:
-                    coverage["agent" if direction.get("source") == "agent" else "parsed"] += 1
-                else:
-                    coverage["unresolved"] += 1
-                row = {
-                    "round": index,
-                    "totals": vote.get("totals"),
-                    "parties": vote.get("parties"),
-                    "suspect": bool(vote.get("suspect")),
-                    "direction": direction,
+                # Normalize the per-party tallies to the same codes as `bundle["parties"]` and
+                # the proposal/initiative rows. The roster spells one group both "pro yl" and
+                # "prok", so an un-normalized key makes --party filter the evidence types on
+                # different spellings and silently drop the mismatched ones.
+                tallies = {
+                    outcome: {
+                        norm_party(code): n
+                        for code, n in ((vote.get("parties") or {}).get(outcome) or {}).items()
+                    }
+                    for outcome in ("jaa", "ei", "tyhja")
                 }
-                if not direction:
-                    unresolved.append({**base, "round": index})
-                elif direction.get("kind") == "procedural_plain":
-                    procedural_plain.append({**base, "round": index})
-                    if not include_procedural:
-                        continue
-                rows.append(row)
+                rows.append(
+                    {
+                        "round": index,
+                        "totals": vote.get("totals"),
+                        "parties": tallies,
+                        "suspect": bool(vote.get("suspect")),
+                        "direction": direction,
+                    }
+                )
 
-            proposals = item.get("proposals") or []
-            if party:
-                proposals = [p for p in proposals if norm_party(p.get("party") or "") == party]
-                rows = [r for r in rows if party in (r.get("parties", {}).get("jaa") or {})
-                        or party in (r.get("parties", {}).get("ei") or {})
-                        or party in (r.get("parties", {}).get("tyhja") or {})]
-                if not (rows or proposals):
-                    continue
-
-            items.append({**base, "votes": rows, "proposals": proposals})
+            proposals = [
+                {**p, "party": norm_party(p.get("party") or "tuntematon")}
+                for p in item.get("proposals") or []
+            ]
 
             initiative = item.get("initiative")
+            init_row = None
             if initiative:
                 init_party = norm_party(
                     initiative.get("party")
                     or (roster.party(initiative["name"]) if roster and initiative.get("name") else None)
                     or "tuntematon"
                 )
-                if not party or init_party == party:
-                    initiatives.append(
-                        {
-                            "ref": initiative.get("ref"),
-                            "name": initiative.get("name"),
-                            "party": init_party,
-                            "title": item.get("title"),
-                            "url": item.get("url"),
-                            "date": meeting.get("date"),
-                            "theme": item_theme,
-                        }
-                    )
+                init_row = {
+                    "ref": initiative.get("ref"),
+                    "name": initiative.get("name"),
+                    "party": init_party,
+                    "title": item.get("title"),
+                    "url": item.get("url"),
+                    "date": meeting.get("date"),
+                    "theme": item_theme,
+                }
 
-            for d in parse_dissents(" ".join((item.get("sections") or {}).values())):
-                parties = [norm_party(p) for p in d["parties"]]
-                if party and party not in parties:
+            dissent_rows = [
+                {
+                    **{k: base[k] for k in ("id", "title", "url", "date")},
+                    **d,
+                    "parties": [norm_party(p) for p in d["parties"]],
+                }
+                for d in parse_dissents(" ".join((item.get("sections") or {}).values()))
+            ]
+
+            # Apply --party to every evidence type before deciding whether the item is in scope.
+            # Filtering votes and proposals first and returning early used to skip the
+            # initiative and dissent blocks entirely, so a party's own signed initiatives
+            # vanished from its own filtered query and `initiative_drive` reported a share
+            # computed from a fraction of the record.
+            if party:
+                proposals = [p for p in proposals if p["party"] == party]
+                rows = [
+                    r for r in rows
+                    if any(party in r["parties"][outcome] for outcome in ("jaa", "ei", "tyhja"))
+                ]
+                if init_row and init_row["party"] != party:
+                    init_row = None
+                dissent_rows = [d for d in dissent_rows if party in d["parties"]]
+                if not (rows or proposals or init_row or dissent_rows):
                     continue
-                dissents.append({**{k: base[k] for k in ("id", "title", "url", "date")}, **d,
-                                 "parties": parties})
+
+            # Counted only for items that survive the filter, so `coverage` and the buckets
+            # describe the result actually returned rather than the unfiltered corpus.
+            kept_rows = []
+            for row in rows:
+                direction = row["direction"]
+                if row["suspect"]:
+                    suspect_votes += 1
+                if direction:
+                    coverage["agent" if direction.get("source") == "agent" else "parsed"] += 1
+                else:
+                    coverage["unresolved"] += 1
+                    unresolved.append({**base, "round": row["round"]})
+                if direction and direction.get("kind") == "procedural_plain":
+                    procedural_plain.append({**base, "round": row["round"]})
+                    if not include_procedural:
+                        continue
+                kept_rows.append(row)
+
+            if item.get("text_encoding") == "repaired":
+                repaired_items += 1
+            items.append({**base, "votes": kept_rows, "proposals": proposals})
+            if init_row:
+                initiatives.append(init_row)
+            dissents.extend(dissent_rows)
 
     drive = _initiative_drive(initiatives, dissents, roster_parties)
     return {
