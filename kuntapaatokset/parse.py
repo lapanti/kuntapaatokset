@@ -393,7 +393,13 @@ _PROPOSAL_RE = re.compile(
     r"(?:seuraava\w*\s+)?"
     r"(\w*(?:muutos|vasta|palautus|evästys|pöydällepano|jatkok[aä]sittely|lisäys)\w*)"
     r"\s*:?\s*(.{0,900}?)"
-    r"(?=\s*(?:Puheenjohtaja|Äänestyk|Äänestys|Ensimmäise|Päätös|$))",
+    # Stop at the next proposal's introduction as well as at the vote. Without this the capture
+    # ran on through "Pekka Jäppinen teki seuraavan evästysehdotuksen: ..." and stored one
+    # councillor's proposal inside another's record — an attribution error, not untidiness.
+    rf"(?=\s*(?:Puheenjohtaja|Äänestyk|Äänestys|Ensimmäise|Päätös|$"
+    rf"|(?:jäsen\s+|valtuutettu\s+|Valtuutettu\s+)?{_NAME}\s+"
+    r"(?:on\s+|oli\s+)?(?:jättän\w+|tehnyt|teki|jätti|esitti|ehdotti)\s+"
+    r"(?:seuraava\w*\s+)?\w*(?:muutos|vasta|palautus|evästys|pöydällepano|lisäys)))",
     re.S,
 )
 
@@ -437,7 +443,21 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
         # palautusehdotuksen ja jäsen X evästysehdotuksia seuraavasti: <first proposal>"), so
         # the capture can open with a connective naming somebody else. Cut to the colon that
         # introduces the proposals, or the text reads as though this proposer wrote that name.
-        intro = re.search(r"\bseuraava\w*\s*:\s*", body)
+        # Cut a leading run-up to the colon that actually introduces the proposal. The chair
+        # often lists several at once ("... on jättänyt palautusehdotuksen ja jäsen X
+        # evästysehdotuksia seuraavasti: <first>"), and sometimes the capture opens mid-sentence
+        # on the tail of the previous proposal ("Ehdotusta kannatettiin yksimielisesti. Sanni
+        # Jäppinen teki seuraavan evästysehdotuksen: <text>"). Take the last such colon.
+        intro = None
+        for candidate in re.finditer(
+            r"\bseuraava\w*(?:\s+\w*(?:muutos|vasta|palautus|evästys|pöydällepano|lisäys)\w*)?"
+            r"\s*:\s*",
+            body,
+        ):
+            # Only a run-up, never a colon deep inside the proposal itself: cutting at the last
+            # colon anywhere would throw away the proposal and keep its closing remark.
+            if candidate.start() <= 150:
+                intro = candidate
         if intro:
             body = body[intro.end() :].strip(" :.")
         body = body or None
@@ -790,6 +810,27 @@ _DISSENT_RE = re.compile(
 )
 
 
+# Role words that precede a filer's name. A two-capitalised-words match would otherwise swallow
+# the role and the given name as one person — "Valtuutetut Saara Huhmarniemi" was recorded as a
+# filer called "Valtuutetut Saara", losing the actual councillor.
+_ROLE_WORDS = (
+    "Valtuutettu",
+    "Valtuutetut",
+    "Kunnanvaltuutettu",
+    "Jäsen",
+    "Jäsenet",
+    "Puheenjohtaja",
+    "Varapuheenjohtaja",
+    "Lisäksi",
+)
+_ROLE_PREFIX_RE = re.compile(rf"\b(?:{'|'.join(_ROLE_WORDS)})\s+")
+
+
+def _filer_names(window: str) -> list[str]:
+    """Personal names in a dissent clause, with leading role words stripped."""
+    return re.findall(_NAME, _ROLE_PREFIX_RE.sub("", window))
+
+
 def parse_dissents(text: str | None) -> list[dict]:
     """Who filed an eriävä mielipide, from the clause naming them.
 
@@ -808,7 +849,7 @@ def parse_dissents(text: str | None) -> list[dict]:
         out.append(
             {
                 "window": window[-200:],
-                "names": re.findall(_NAME, window),
+                "names": _filer_names(window),
                 "parties": parties,
             }
         )
