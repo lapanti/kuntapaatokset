@@ -81,6 +81,20 @@ def _print_votes(item: dict, roster, names: bool) -> None:
         flag = "  ⚠ parser flagged this vote" if vote.get("suspect") else ""
         print(f"      vote {i}: JAA {totals.get('jaa')} / EI {totals.get('ei')} "
               f"/ TYHJÄ {totals.get('tyhja')}{flag}")
+        # What JAA and EI meant in this round. Printed unconditionally, including when it is
+        # unknown: a bare 41/10 tally with no marker is exactly the reading this repo forbids,
+        # and silence here would let a caller assume JAA was "for".
+        d = vote.get("direction")
+        if d:
+            print(f"        JAA = {d.get('jaa_label')}")
+            print(f"        EI  = {d.get('ei_label')}")
+            print(f"        ({d.get('kind')}, lähde: {d.get('source')}"
+                  + (f", voitti: {d['winner'].upper()}" if d.get("winner") else "")
+                  + ")")
+            if d.get("rationale"):
+                print(f"        peruste: {d['rationale'][:220]}")
+        else:
+            print("        äänestysjärjestys ei luettavissa — suuntaa ei voi päätellä")
         line = _party_line(vote, roster)
         if line:
             print(line)
@@ -121,6 +135,20 @@ def cmd_meeting(muni: Municipality, args) -> int:
         if decision:
             body = decision if (args.item or args.full) else (decision[:600] + ("…" if len(decision) > 600 else ""))
             print("    decision: " + body.replace("\n", "\n    "))
+        for p in item.get("proposals") or []:
+            text = (p.get("text") or "").strip()
+            if not (args.item or args.full):
+                text = text[:200] + ("…" if len(text) > 200 else "")
+            print(f"    ehdotus: {p.get('proposer')} ({p.get('party')}) {p.get('kind')}"
+                  + (f": {text}" if text else ""))
+        sections = item.get("sections") or {}
+        if sections and (args.item or args.full):
+            for name, body in sections.items():
+                if name == "paatos":
+                    continue  # already printed as `decision`
+                print(f"    {name}: " + body.replace("\n", "\n      "))
+        elif sections:
+            print("    sections: " + ", ".join(sections))
         if votes and (args.votes or args.item):
             _print_votes(item, roster, names=args.names)
     if not args.votes and not args.item and any(it.get("votes") for it in items):
