@@ -293,7 +293,17 @@ def reparse(
     root = DATA_ROOT / muni.slug / "meetings"
     paths = sorted(root.glob(f"{body}/*.json" if body else "*/*.json"))
     if limit:
-        paths = paths[-limit:]
+        # Order by meeting date, not by path. The glob sorts by body slug first, so slicing the
+        # tail of it returned whichever body sorts last alphabetically rather than the most
+        # recent meetings. Dates are read only when limiting, so the common full run is unaffected.
+        dated = []
+        for path in paths:
+            try:
+                date = json.loads(path.read_text(encoding="utf-8")).get("date") or ""
+            except (ValueError, OSError):
+                date = ""
+            dated.append((date, str(path)))
+        paths = [Path(p) for _, p in sorted(dated)[-limit:]]
 
     stats = {"meetings": 0, "items": 0, "misses": 0, "written": 0, "unchanged": 0}
     missing: list[str] = []
