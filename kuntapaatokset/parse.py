@@ -505,6 +505,16 @@ _WINNER_RE = re.compile(r"([^.]{3,120}?)\s+sai\s+enemmän\s+ääniä\s+ja\s+voit
 # makes the tally a content-based join key between an order and the vote it governs.
 _TALLY_RE = re.compile(r"annettiin\s+(\d+)\s*JAA\b.{0,40}?(\d+)\s*EI\b", re.I | re.S)
 
+# "Vastaehdotuksen kaikkia kohtia ei hyväksytty yksimielisesti, joten puheenjohtaja ilmoitti
+# että jokaisesta kohdasta on äänestettävä erikseen." — the chair states one voting order and
+# then applies it to each point of a multi-part counter-proposal in turn. The order genuinely
+# governs every round; it is simply minuted once.
+_EACH_POINT_RE = re.compile(
+    r"[^.]*(?:[aä]{2}nestett[aä]v[aä]\s+erikseen|[aä]{2}nestet[aä]{2}n\s+erikseen"
+    r"|jokaisesta\s+kohdasta|kustakin\s+kohdasta|kohdittain)[^.]*\.",
+    re.I,
+)
+
 # A procedural move's stated reason. `palautus valmisteluun evästyksin` is the dominant form,
 # and its evästykset are what the majority wanted changed — substance, expressed procedurally.
 _RATIONALE_RE = re.compile(
@@ -605,6 +615,12 @@ def parse_directions(
             if tally != vote_keys[order_index]:
                 order_to_vote.pop(order_index, None)
 
+    # One order minuted for several rounds: allowed only when the minutes say so outright, and
+    # only when there is exactly one order to attribute, so there is no question which applies.
+    each_point = _EACH_POINT_RE.search(own_text) if len(orders) == 1 else None
+    if each_point and len(votes) > 1:
+        order_to_vote = {0: 0}
+
     out: list[dict | None] = [None] * len(votes)
     for oi, m in enumerate(orders):
         if oi not in order_to_vote:
@@ -657,6 +673,24 @@ def parse_directions(
             "source": "parsed",
             "evidence": evidence,
         }
+
+    if each_point and out[0]:
+        # The single stated order applies to every round. Each round is a separate point of the
+        # same counter-proposal, so `applies_to` records that the order was minuted once and the
+        # marker sentence is quoted, keeping the shared provenance visible.
+        marker = re.sub(r"\s+", " ", each_point.group(0)).strip()
+        # The copied rounds cite the order sentence and the marker, never round 1's tally —
+        # that tally belongs to round 1 alone.
+        order_text = re.sub(r"\s+", " ", orders[0].group(0)).strip()
+        for index in range(len(votes)):
+            if out[index] is None:
+                out[index] = {
+                    **out[0],
+                    "winner": None,
+                    "applies_to": "all_rounds",
+                    "evidence": f"{order_text} — {marker}",
+                }
+        out[0] = {**out[0], "applies_to": "all_rounds"}
     return out
 
 
