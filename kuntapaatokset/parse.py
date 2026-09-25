@@ -449,6 +449,134 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
     return out
 
 
+# --- vote direction (äänestysjärjestys) -----------------------------------
+
+# What JAA and EI *mean* is fixed per vote by the äänestysjärjestys, which the chair states and
+# the minutes record verbatim. Without it a raw JAA is not "in favour" of anything, so this is
+# the one thing that makes a directional reading of a roll call sourceable rather than guessed.
+#
+# The sentence is formulaic: "ne, jotka kannattavat <A> äänestävät JAA, ja ne, jotka kannattavat
+# <B> äänestävät EI". The record's real variation has to be tolerated: both "ne jotka" and
+# "ne, jotka", several support verbs, and the typo "äänestätävät" — hence `[aä]{2}nest\w+`
+# rather than a literal. Note the minutes never use the word "äänestysesitys"; the phrase is
+# "Puheenjohtaja ehdotti ... Äänestysjärjestys hyväksyttiin."
+_SUPPORT = r"(?:kannattavat|kannattaa|hyväksyvät|puoltavat)"
+_ORDER_RE = re.compile(
+    rf"ne,?\s+jotka\s+{_SUPPORT}\s+(?P<a>.{{3,170}}?)\s*,?\s*[aä]{{2}}nest\w+\s+JAA\b"
+    rf".{{0,80}}?ne,?\s+jotka\s+{_SUPPORT}\s+(?P<b>.{{3,170}}?)\s*,?\s*[aä]{{2}}nest\w+\s+EI\b",
+    re.I | re.S,
+)
+
+# Only an explicit marker may normalize a side. Anything else stays "other" — never inferred.
+_BASE_PROPOSAL_RE = re.compile(
+    r"pohjaehdot|pohjaesit|päätösehdot|esittelijän ehdot|hallituksen ehdot|kaupunginjohtajan ehdot",
+    re.I,
+)
+_PROCEDURAL_SIDE_RE = re.compile(r"jatkok[aä]sittely|pöydä|pöydel|palaut", re.I)
+_COUNTER_SIDE_RE = re.compile(r"vastaehdot|vastaesity|muutosehdot|muutosesity|lisäys", re.I)
+# An evästys vote accepts or rejects an instruction to the preparers: procedural in form,
+# substantive in content, which is why it gets a side kind of its own rather than "other".
+_EVASTYS_SIDE_RE = re.compile(r"evästy", re.I)
+
+# "Pohjaehdotus sai enemmän ääniä ja voitti." — states the outcome in the minutes' own words.
+_WINNER_RE = re.compile(r"([^.]{3,120}?)\s+sai\s+enemmän\s+ääniä\s+ja\s+voitti", re.I)
+
+# A procedural move's stated reason. `palautus valmisteluun evästyksin` is the dominant form,
+# and its evästykset are what the majority wanted changed — substance, expressed procedurally.
+_RATIONALE_RE = re.compile(
+    r"[^.]*(?:evästy\w*|palaut\w*\s+valmistelu\w*|valmisteluun|lisäselvity\w*)[^.]*\.", re.I
+)
+
+
+def _side_kind(label: str) -> str:
+    if _BASE_PROPOSAL_RE.search(label):
+        return "pohjaehdotus"
+    if _PROCEDURAL_SIDE_RE.search(label):
+        return "jatkokasittely"
+    if _EVASTYS_SIDE_RE.search(label):
+        return "evastys"
+    if _COUNTER_SIDE_RE.search(label):
+        return "vastaehdotus"
+    return "other"
+
+
+def parse_directions(own_text: str | None, vote_count: int) -> list[dict | None]:
+    """Resolve what JAA and EI meant, per vote, from the stated äänestysjärjestys.
+
+    `own_text` is the item's whole own-body text, not just its `kasittely`: older minutes
+    record the roll call and its voting order under `Päätös` instead, and scanning only
+    `kasittely` misses 14 of the 100 vote-bearing items for that reason. It must still be the
+    body's own handling, with the `Päätöshistoria` lineage split off, or an earlier stage's
+    order sentence is attributed to this body's vote.
+
+    Returns one entry per vote, `None` where the order could not be read. Multi-round ballots
+    state an order per round, so the result is positional: the i-th order sentence belongs to
+    the i-th vote.
+
+    When the number of order sentences does not equal the number of votes, every entry is
+    `None`. Aligning by index across a gap would silently attach one round's meaning to
+    another round's tally, which is exactly the misattribution this field exists to prevent —
+    it costs 33 of 167 votes, which is the right side to err on.
+    """
+    if not own_text or vote_count <= 0:
+        return [None] * max(vote_count, 0)
+    kasittely = own_text
+    orders = list(_ORDER_RE.finditer(kasittely))
+    if len(orders) != vote_count:
+        return [None] * vote_count
+
+    out: list[dict | None] = []
+    for m in orders:
+        jaa_label = re.sub(r"\s+", " ", m.group("a")).strip(" ,:.")
+        ei_label = re.sub(r"\s+", " ", m.group("b")).strip(" ,:.")
+        jaa_kind = _side_kind(jaa_label)
+        ei_kind = _side_kind(ei_label)
+
+        procedural = "jatkokasittely" in (jaa_kind, ei_kind)
+        rationale = None
+        if procedural:
+            r = _RATIONALE_RE.search(kasittely)
+            rationale = re.sub(r"\s+", " ", r.group(0)).strip() if r else None
+        if not procedural:
+            kind = "substantive"
+        elif rationale:
+            kind = "procedural_substantive"
+        else:
+            kind = "procedural_plain"
+
+        winner = None
+        w = _WINNER_RE.search(kasittely, m.end())
+        if w:
+            won = re.sub(r"\s+", " ", w.group(1)).strip(" ,:.")
+            # Only call it when the winning label clearly matches one side and not the other.
+            in_jaa = _labels_match(won, jaa_label)
+            in_ei = _labels_match(won, ei_label)
+            if in_jaa != in_ei:
+                winner = "jaa" if in_jaa else "ei"
+
+        out.append(
+            {
+                "jaa_label": jaa_label,
+                "ei_label": ei_label,
+                "jaa_kind": jaa_kind,
+                "ei_kind": ei_kind,
+                "kind": kind,
+                "rationale": rationale,
+                "winner": winner,
+                "source": "parsed",
+                "evidence": re.sub(r"\s+", " ", m.group(0)).strip(),
+            }
+        )
+    return out
+
+
+def _labels_match(a: str, b: str) -> bool:
+    """Whether two side labels name the same thing, comparing significant word stems."""
+    aw = {w[:6].lower() for w in re.findall(r"\w{4,}", a)}
+    bw = {w[:6].lower() for w in re.findall(r"\w{4,}", b)}
+    return bool(aw & bw)
+
+
 # --- meeting item (meetingitem&id=M-n) ------------------------------------
 
 _DECISION_END_RE = re.compile(
