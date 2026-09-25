@@ -494,7 +494,9 @@ _WINNER_RE = re.compile(r"([^.]{3,120}?)\s+sai\s+enemmän\s+ääniä\s+ja\s+voit
 # A procedural move's stated reason. `palautus valmisteluun evästyksin` is the dominant form,
 # and its evästykset are what the majority wanted changed — substance, expressed procedurally.
 _RATIONALE_RE = re.compile(
-    r"[^.]*(?:evästy\w*|palaut\w*\s+valmistelu\w*|valmisteluun|lisäselvity\w*)[^.]*\.", re.I
+    r"[^.]*(?:evästy\w*|palaut\w*|valmisteluun|lisäselvity\w*|pöydäll\w*|pöydä\w*\s+pano\w*)"
+    r"[^.]*\.",
+    re.I,
 )
 
 
