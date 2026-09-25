@@ -500,7 +500,9 @@ def _side_kind(label: str) -> str:
     return "other"
 
 
-def parse_directions(own_text: str | None, vote_count: int) -> list[dict | None]:
+def parse_directions(
+    own_text: str | None, vote_count: int, kasittely: str | None = None
+) -> list[dict | None]:
     """Resolve what JAA and EI meant, per vote, from the stated äänestysjärjestys.
 
     `own_text` is the item's whole own-body text, not just its `kasittely`: older minutes
@@ -520,8 +522,7 @@ def parse_directions(own_text: str | None, vote_count: int) -> list[dict | None]
     """
     if not own_text or vote_count <= 0:
         return [None] * max(vote_count, 0)
-    kasittely = own_text
-    orders = list(_ORDER_RE.finditer(kasittely))
+    orders = list(_ORDER_RE.finditer(own_text))
     if len(orders) != vote_count:
         return [None] * vote_count
 
@@ -532,10 +533,15 @@ def parse_directions(own_text: str | None, vote_count: int) -> list[dict | None]
         jaa_kind = _side_kind(jaa_label)
         ei_kind = _side_kind(ei_label)
 
-        procedural = "jatkokasittely" in (jaa_kind, ei_kind)
+        # Procedural in form: the vote is about how or when to handle the item, or about an
+        # instruction to the preparers, rather than about the decision itself.
+        procedural = bool({"jatkokasittely", "evastys"} & {jaa_kind, ei_kind})
         rationale = None
         if procedural:
-            r = _RATIONALE_RE.search(kasittely)
+            # Only from the deliberation's own prose. Searching the whole own-body text would
+            # lift a sentence out of selostus — officer-written background — and store it as
+            # though the meeting had stated it as its reason.
+            r = _RATIONALE_RE.search(kasittely) if kasittely else None
             rationale = re.sub(r"\s+", " ", r.group(0)).strip() if r else None
         if not procedural:
             kind = "substantive"
@@ -545,7 +551,7 @@ def parse_directions(own_text: str | None, vote_count: int) -> list[dict | None]
             kind = "procedural_plain"
 
         winner = None
-        w = _WINNER_RE.search(kasittely, m.end())
+        w = _WINNER_RE.search(own_text, m.end())
         if w:
             won = re.sub(r"\s+", " ", w.group(1)).strip(" ,:.")
             # Only call it when the winning label clearly matches one side and not the other.
