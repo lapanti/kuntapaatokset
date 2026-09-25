@@ -659,6 +659,42 @@ def parse_initiative(text: str, title: str) -> dict | None:
     return {"ref": ref, "proposer": window[-90:].strip(), "party": party, "name": name}
 
 
+# --- dissents (eriävä mielipide) ------------------------------------------
+
+# A dissent is a signed, directional statement — the filer is on record against the decision —
+# which makes it the same class of evidence as an initiative, and unlike a vote it needs no
+# äänestysjärjestys to interpret.
+_DISSENT_RE = re.compile(
+    r"([^.]{0,220}?)\s*(?:jätti|jättivät|jättänyt)\s+(?:päätöksestä\s+)?eriäv\w+\s+mielipite\w+",
+    re.I,
+)
+
+
+def parse_dissents(text: str | None) -> list[dict]:
+    """Who filed an eriävä mielipide, from the clause naming them.
+
+    Returns the names found and every party keyword present, as a list — the minutes often name
+    several filers from different groups in one sentence ("... Lavanti (vihreät), Miisa Jeremejew
+    (vihreät) ... sekä Eero Lankia (keskusta) jättivät ..."), so collapsing that to a single
+    party would misattribute. Names and parties are deliberately not paired: the window does not
+    reliably say which name carries which label.
+    """
+    out = []
+    for m in _DISSENT_RE.finditer(text or ""):
+        window = re.sub(r"\s+", " ", m.group(1)).strip()
+        if not window:
+            continue
+        parties = [code for code, pattern in _GROUP_PATTERNS if re.search(pattern, window, re.I)]
+        out.append(
+            {
+                "window": window[-200:],
+                "names": re.findall(_NAME, window),
+                "parties": parties,
+            }
+        )
+    return out
+
+
 def parse_item(page: str) -> dict:
     repaired = repair_encoding(page)
     text = to_text(repaired)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, show
+from . import config, query, show
 from .analysis import write_report
 from .crawl import (
     crawl_bodies,
@@ -63,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     p_reparse.add_argument("--limit", type=int, default=None, help="only the most recent N meetings")
     p_reparse.add_argument("--dry-run", action="store_true", help="report, write nothing")
 
+    query.add_parser(sub, common)
     show.add_parsers(sub, common)
 
     args = parser.parse_args(argv)
@@ -70,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "show":
         return show.run(muni, args)  # offline: never constructs a Fetcher
+
+    if args.command == "query":
+        return query.run(muni, args)  # offline: reads data/ only
 
     if args.command == "reparse":
         # Also offline: reads .cache/ only, so a missing page is an error, never a fetch.

@@ -1,0 +1,161 @@
+# Motives: why a change might be wanted, as a second axis orthogonal to the themes in
+# `kuntapaatokset/issues.py`. A theme says which policy area an item belongs to; a motive says
+# what argument a change appeals to, and the same motive cuts across many themes — fiscal
+# discipline turns up in kaavoitus, services and personnel alike, so it is not a 13th theme.
+#
+# Each entry is a list of Finnish stems matched as substrings (Finnish is agglutinative, so no
+# word boundaries) against an item's title, päätösehdotus, päätös and käsittely. Matching only
+# ever says "this item is about this motive". It never says which side of it a party was on:
+# that needs the proposals and the äänestysjärjestys, which is the caller's job.
+#
+# These are suggestions to be reviewed, exactly like the theme tags. Add stems freely; a query
+# can also take free-text stems with `--motive-text`, which are reported as caller-supplied.
+
+fiscal_discipline:
+  label: Talouskuri ja säästöt
+  stems:
+    - talouden tasapain
+    - kestäv.{0,15}kuntatalou
+    - säästö
+    - sopeutta
+    - menoja
+    - menokuri
+    - alijääm
+    - velkaantu
+    - tuottavuu
+    - veroprosent
+    - kiinteistövero
+    - talousarvi
+    - taloussuunnitel
+    - määräraha
+    - budjet
+    - kannattavuu
+
+nature_preservation:
+  label: Luonnonsuojelu ja monimuotoisuus
+  stems:
+    - luonnonsuojel
+    - monimuotoisu
+    - lumo-ohjel
+    - metsänsuojel
+    - metsäohjeist
+    - hakkuu
+    - luontovii
+    - luontoarvo
+    - ekologi
+    - vieraslaj
+    - virtaves
+    - vesist
+    - ranta.{0,20}kunnost
+    - kompensaatio
+    - viheralue
+
+climate_and_energy:
+  label: Ilmasto ja energia
+  stems:
+    - ilmasto
+    - päästö
+    - hiilineutraali
+    - hiilinielu
+    - energiatehokku
+    - aurinkopan
+    - aurinkopuisto
+    - kierrätys
+    - uusiutuva
+
+pensioner_benefits:
+  label: Ikääntyneiden palvelut ja etuudet
+  stems:
+    - ikäänty
+    - vanhusneuvosto
+    - vanhuspalvel
+    - eläkeläis
+    - omaishoi
+    - kotihoi
+    - muistisair
+    - senior
+    - toimintakyv
+
+children_and_education:
+  label: Lapset, koulu ja varhaiskasvatus
+  stems:
+    - varhaiskasvatu
+    - päiväkot
+    - koulu
+    - oppilas
+    - opetus
+    - lukio
+    - toisen asteen
+    - iltapäivätoimin
+    - kouluruo
+    - oppilaskulje
+
+equality_and_rights:
+  label: Yhdenvertaisuus ja oikeudet
+  stems:
+    - yhdenvertais
+    - tasa-arvo
+    - syrjin
+    - rasismi
+    - vähemmist
+    - ihmisoikeu
+    - saavutettavu
+    - esteet
+    - kotoutu
+    - ruotsinkiel
+    - kaksikielis
+    - pride
+
+business_and_jobs:
+  label: Elinkeino, yrittäjyys ja työllisyys
+  stems:
+    - yrittäj
+    - elinkein
+    - elinvoima
+    - työllisy
+    - työpaik
+    - kesätyö
+    - matkailu
+    - yritysneuvon
+    - aluekehity
+    - tonttitarjon
+
+housing_and_landuse:
+  label: Asuminen ja maankäyttö
+  stems:
+    - asemakaav
+    - yleiskaav
+    - maankäyt
+    - tonttij
+    - maanhankin
+    - asuntotuotan
+    - täydennysrakenta
+    - rakennusjärjesty
+    - asuntomessu
+
+transport:
+  label: Liikenne ja liikkuminen
+  stems:
+    - joukkoliiken
+    - pyöräi
+    - jalankul
+    - suojatie
+    - kevyen liikente
+    - länsirata
+    - raide
+    - liikennetur
+    - tienpid
+    - kunnossapit
+
+openness_and_governance:
+  label: Avoimuus ja hallinto
+  stems:
+    - avoimuu
+    - läpinäky
+    - tiedonsaan
+    - osallistuv.{0,10}budjet
+    - osallisuu
+    - kuulemi
+    - otto-oikeu
+    - sisäisen tarkast
+    - hallintosään

@@ -62,6 +62,10 @@ class Roster:
                 return self._by_name[reversed_name]
         return None
 
+    def parties(self) -> set[str]:
+        """Every party represented in this roster. Used to emit all parties symmetrically."""
+        return set(self._by_name.values())
+
     def resolve_proposer(self, name: str) -> tuple[str | None, str | None]:
         """`(nominative name, party)` for a name that may be in the genitive.
 
