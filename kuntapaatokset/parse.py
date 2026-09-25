@@ -585,21 +585,7 @@ def _labels_match(a: str, b: str) -> bool:
 
 # --- meeting item (meetingitem&id=M-n) ------------------------------------
 
-_DECISION_END_RE = re.compile(
-    r"\b(?:Selostus|Valmistelijat?|Käsittely|Muutoksenhaku|Lisätiedot|Liitteet|Esittelijä|Jakelu)\b"
-)
-
-
-def _decision(text: str) -> str | None:
-    """The body's own decision line: the last standalone `Päätös` block before the
-    `Päätöshistoria` lineage, cut at the next section (Selostus, Valmistelijat, ...).
-    (`Päätösehdotus` is not a standalone `Päätös` so it is not matched.)"""
-    head = re.split(r"\bPäätöshistoria\b", text, maxsplit=1)[0]
-    parts = re.split(r"\bPäätös\b", head)
-    if len(parts) < 2:
-        return None
-    tail = _DECISION_END_RE.split(parts[-1], maxsplit=1)[0]
-    return re.sub(r"\s+", " ", tail).strip()[:600] or None
+_HISTORY_SPLIT_RE = re.compile(r"\bPäätöshistoria\b|\bBeslutshistoria\b")
 
 
 # --- initiatives (valtuustoaloitteet) ------------------------------------
@@ -664,18 +650,36 @@ def parse_initiative(text: str, title: str) -> dict | None:
 
 
 def parse_item(page: str) -> dict:
-    page = repair_encoding(page)
-    text = to_text(page)
-    # Votes and decision belong to THIS body's handling, which precedes `Päätöshistoria`
-    # (the lineage of earlier lautakunta/kunnanhallitus stages). Parsing the whole item
-    # would pull sub-body roll calls — different membership and name order — into the
-    # current meeting's votes.
-    own = re.split(r"\bPäätöshistoria\b", text, maxsplit=1)[0]
+    repaired = repair_encoding(page)
+    text = to_text(repaired)
+    # Votes, decision and sections belong to THIS body's handling, which precedes
+    # `Päätöshistoria` (the lineage of earlier lautakunta/kunnanhallitus stages). Parsing the
+    # whole item would pull sub-body roll calls — different membership and name order — into
+    # the current meeting's votes, and overwrite this body's sections with an earlier stage's.
+    own = _HISTORY_SPLIT_RE.split(to_text(content_region(repaired)), maxsplit=1)[0]
     votes = parse_votes(own)
-    decision = _decision(text)
+    sections = parse_sections(own)
     return {
-        "title": _title(page),
-        "decision": decision,
+        "title": _title(repaired),
+        # The body's own decision. Previously reconstructed by splitting on the last standalone
+        # `Päätös` and truncating at 600 chars, which cut 290 decisions short and left page
+        # chrome on 1220 of them; it is simply the `paatos` section.
+        "decision": sections.get("paatos"),
+        "sections": sections,
         "votes": votes,
+        "directions": parse_directions(own, len(votes), sections.get("kasittely")),
+        "proposals": parse_proposals(sections.get("kasittely")),
+        "attachments": parse_attachments(repaired),
+        "lang": "sv" if _is_swedish(sections, own) else "fi",
+        "text_encoding": "repaired" if repaired != page else "ok",
+        "paatos_labels": count_labels(own, "paatos"),
         "text": text,
     }
+
+
+_SV_MARKERS = re.compile(r"\bBeslut\b|\bBeslutsförslag\b|\bBehandling\b|\bRedogörelse\b")
+
+
+def _is_swedish(sections: dict, own: str) -> bool:
+    """Whether the item was minuted in Swedish, by which label set matched."""
+    return bool(sections) and bool(_SV_MARKERS.search(own)) and "Päätös" not in own
