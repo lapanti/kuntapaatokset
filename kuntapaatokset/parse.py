@@ -591,15 +591,23 @@ def parse_directions(
     # Join each order to a vote through its own tally sentence. Only JAA and EI are compared:
     # the tyhjä total gets rewritten from the name lists by the crawl's integrity guard, and
     # some tallies say "1 oli poissa" instead.
+    # Walk both sequences forward together. The minutes are sequential and `parse_votes` read the
+    # votes out of the same prose, so order i cannot govern a vote that appears before the vote
+    # order i-1 governs. Requiring the tally to match *and* the position to advance makes the
+    # pairing unique even in a twelve-round budget vote where several rounds share a 5-8 split —
+    # matching on the numbers alone is ambiguous there, and refusing outright loses the lot.
     order_tallies = _tallies_by_order(orders, own_text)
     order_to_vote: dict[int, int] = {}
-    claimed: set[int] = set()
-    for order_index, key in order_tallies.items():
-        hits = [i for i, k in enumerate(vote_keys) if k == key]
-        if len(hits) != 1 or hits[0] in claimed:
-            continue  # ambiguous: refuse rather than guess
-        order_to_vote[order_index] = hits[0]
-        claimed.add(hits[0])
+    cursor = 0
+    for order_index in range(len(orders)):
+        key = order_tallies.get(order_index)
+        if key is None:
+            continue  # unreadable tally: leave the cursor where it is and try the next order
+        match = next((i for i in range(cursor, len(vote_keys)) if vote_keys[i] == key), None)
+        if match is None:
+            continue
+        order_to_vote[order_index] = match
+        cursor = match + 1
 
     # Positional fallback, for items whose tally sentences are phrased unparseably. Allowed only
     # when the counts line up exactly and every tally-verified match already sits at its own
