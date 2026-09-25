@@ -500,6 +500,11 @@ _EVASTYS_SIDE_RE = re.compile(r"evästy", re.I)
 # "Pohjaehdotus sai enemmän ääniä ja voitti." — states the outcome in the minutes' own words.
 _WINNER_RE = re.compile(r"([^.]{3,120}?)\s+sai\s+enemmän\s+ääniä\s+ja\s+voitti", re.I)
 
+# "Äänestyksessä annettiin 41 JAA ääntä ja 10 EI ääntä." The tally sentence follows its own
+# order sentence, and `parse_votes` built each vote's `totals` from that same sentence — which
+# makes the tally a content-based join key between an order and the vote it governs.
+_TALLY_RE = re.compile(r"annettiin\s+(\d+)\s*JAA\b.{0,40}?(\d+)\s*EI\b", re.I | re.S)
+
 # A procedural move's stated reason. `palautus valmisteluun evästyksin` is the dominant form,
 # and its evästykset are what the majority wanted changed — substance, expressed procedurally.
 _RATIONALE_RE = re.compile(
@@ -521,8 +526,18 @@ def _side_kind(label: str) -> str:
     return "other"
 
 
+def _tallies_by_order(orders: list[re.Match], own_text: str) -> dict[int, tuple[int, int]]:
+    """The (JAA, EI) tally stated just after each order sentence, where one is readable."""
+    out: dict[int, tuple[int, int]] = {}
+    for index, m in enumerate(orders):
+        t = _TALLY_RE.search(own_text, m.end(), m.end() + 900)
+        if t:
+            out[index] = (int(t.group(1)), int(t.group(2)))
+    return out
+
+
 def parse_directions(
-    own_text: str | None, vote_count: int, kasittely: str | None = None
+    own_text: str | None, votes: list[dict], kasittely: str | None = None
 ) -> list[dict | None]:
     """Resolve what JAA and EI meant, per vote, from the stated äänestysjärjestys.
 
@@ -536,19 +551,64 @@ def parse_directions(
     state an order per round, so the result is positional: the i-th order sentence belongs to
     the i-th vote.
 
-    When the number of order sentences does not equal the number of votes, every entry is
-    `None`. Aligning by index across a gap would silently attach one round's meaning to
-    another round's tally, which is exactly the misattribution this field exists to prevent —
-    it costs 33 of 167 votes, which is the right side to err on.
-    """
-    if not own_text or vote_count <= 0:
-        return [None] * max(vote_count, 0)
-    orders = list(_ORDER_RE.finditer(own_text))
-    if len(orders) != vote_count:
-        return [None] * vote_count
+    An order is matched to its vote by the **tally sentence** that follows it ("Äänestyksessä
+    annettiin 41 JAA ääntä ja 10 EI ääntä"), because `parse_votes` built that vote's `totals`
+    from the same sentence. That makes the join content-verified rather than positional, so a
+    multi-round item resolves every round whose order was minuted and leaves only the orderless
+    ones null. Positional alignment is used only when the counts are equal and no tally-based
+    match contradicts it.
 
-    out: list[dict | None] = []
-    for m in orders:
+    Ambiguity always resolves to `None`: two rounds sharing a tally, or an order whose tally
+    matches no vote, are refused rather than guessed. Attaching one round's meaning to another
+    round's tally is the misattribution this whole field exists to prevent.
+    """
+    votes = list(votes or [])
+    if not own_text or not votes:
+        return [None] * len(votes)
+    orders = list(_ORDER_RE.finditer(own_text))
+    if not orders:
+        return [None] * len(votes)
+
+    # (JAA, EI) per vote, from the stated totals where present, else from the named lists.
+    vote_keys: list[tuple[int, int]] = []
+    for v in votes:
+        totals = v.get("totals") or {}
+        if "jaa" in totals and "ei" in totals:
+            vote_keys.append((totals["jaa"], totals["ei"]))
+        else:
+            vote_keys.append((len(v.get("jaa") or []), len(v.get("ei") or [])))
+
+    # Join each order to a vote through its own tally sentence. Only JAA and EI are compared:
+    # the tyhjä total gets rewritten from the name lists by the crawl's integrity guard, and
+    # some tallies say "1 oli poissa" instead.
+    order_tallies = _tallies_by_order(orders, own_text)
+    order_to_vote: dict[int, int] = {}
+    claimed: set[int] = set()
+    for order_index, key in order_tallies.items():
+        hits = [i for i, k in enumerate(vote_keys) if k == key]
+        if len(hits) != 1 or hits[0] in claimed:
+            continue  # ambiguous: refuse rather than guess
+        order_to_vote[order_index] = hits[0]
+        claimed.add(hits[0])
+
+    # Positional fallback, for items whose tally sentences are phrased unparseably. Allowed only
+    # when the counts line up exactly and every tally-verified match already sits at its own
+    # index — otherwise the join is the only thing trusted.
+    if len(orders) == len(votes) and all(
+        vote_index == order_index for order_index, vote_index in order_to_vote.items()
+    ):
+        order_to_vote = {i: i for i in range(len(votes))}
+        # An order whose tally was readable but named different numbers than the vote at its
+        # index does not belong to that vote, whatever the counts say. Drop it: the positional
+        # fallback exists for orders with no readable tally, not to override one that disagrees.
+        for order_index, tally in order_tallies.items():
+            if tally != vote_keys[order_index]:
+                order_to_vote.pop(order_index, None)
+
+    out: list[dict | None] = [None] * len(votes)
+    for oi, m in enumerate(orders):
+        if oi not in order_to_vote:
+            continue
         jaa_label = re.sub(r"\s+", " ", m.group("a")).strip(" ,:.")
         ei_label = re.sub(r"\s+", " ", m.group("b")).strip(" ,:.")
         jaa_kind = _side_kind(jaa_label)
@@ -581,19 +641,22 @@ def parse_directions(
             if in_jaa != in_ei:
                 winner = "jaa" if in_jaa else "ei"
 
-        out.append(
-            {
-                "jaa_label": jaa_label,
-                "ei_label": ei_label,
-                "jaa_kind": jaa_kind,
-                "ei_kind": ei_kind,
-                "kind": kind,
-                "rationale": rationale,
-                "winner": winner,
-                "source": "parsed",
-                "evidence": re.sub(r"\s+", " ", m.group(0)).strip(),
-            }
-        )
+        evidence = re.sub(r"\s+", " ", m.group(0)).strip()
+        if oi in order_tallies:
+            # Carry the tally the pairing was checked against, so a reader can verify it.
+            jaa, ei = order_tallies[oi]
+            evidence = f"{evidence} — annettiin {jaa} JAA ja {ei} EI ääntä."
+        out[order_to_vote[oi]] = {
+            "jaa_label": jaa_label,
+            "ei_label": ei_label,
+            "jaa_kind": jaa_kind,
+            "ei_kind": ei_kind,
+            "kind": kind,
+            "rationale": rationale,
+            "winner": winner,
+            "source": "parsed",
+            "evidence": evidence,
+        }
     return out
 
 
@@ -724,7 +787,7 @@ def parse_item(page: str) -> dict:
         "decision": sections.get("paatos"),
         "sections": sections,
         "votes": votes,
-        "directions": parse_directions(own, len(votes), sections.get("kasittely")),
+        "directions": parse_directions(own, votes, sections.get("kasittely")),
         "proposals": parse_proposals(sections.get("kasittely")),
         "attachments": parse_attachments(repaired),
         "lang": "sv" if _is_swedish(sections, own) else "fi",
