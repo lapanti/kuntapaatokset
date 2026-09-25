@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urljoin
 
 from .config import Municipality
 from .elections import build_roster
@@ -110,6 +111,107 @@ def roster_coverage(muni: Municipality) -> tuple[int, list[str]]:
     return len(seen) - len(unmatched), sorted(unmatched)
 
 
+def _attribute_proposals(proposals: list[dict], roster: Roster) -> list[dict]:
+    """Attach a party to each proposal, and drop the ones that turn out not to name a person.
+
+    A proposal read from an introduction sentence ("jäsen Ari Harinen on jättänyt ...") names
+    its author explicitly, so it is kept whether or not the roster knows them — a lautakunta
+    member who never ran for council is still the author. One read from the voting order is a
+    genitive guess that a non-name can satisfy, so it is kept only where the roster confirms it,
+    and is then stored under the nominative the roster matched.
+    """
+    out: list[dict] = []
+    seen: dict[tuple[str | None, str], int] = {}
+    for p in proposals:
+        name, party = (
+            roster.resolve_proposer(p["proposer"]) if p.get("proposer") else (None, None)
+        )
+        if p.get("source") == "order":
+            if not party:
+                continue
+            p = {**p, "proposer": name}
+        entry = {**p, "party": party}
+        # The same proposal is often named twice — once introduced, once referenced in the
+        # voting order. Deduplicate only now, since it takes the roster to see that
+        # "Jenny Mäkisen" and "Jenny Mäkinen" are one person. The introduced form wins: it
+        # carries the proposal text.
+        key = (entry["proposer"], entry["kind"])
+        if key in seen:
+            if entry.get("text") and not out[seen[key]].get("text"):
+                out[seen[key]] = entry
+            continue
+        seen[key] = len(out)
+        out.append(entry)
+    return out
+
+
+def apply_item(item: dict, page: str, item_url: str, roster: Roster) -> dict:
+    """Fill one agenda item from its page.
+
+    Shared by the live crawl and the offline `reparse` backfill so the two cannot produce
+    different records from the same bytes.
+    """
+    parsed = parse_item(page)
+    item["url"] = item_url
+    item["decision"] = parsed["decision"]
+    item["sections"] = parsed["sections"]
+    item["votes"] = parsed["votes"]
+    item["lang"] = parsed["lang"]
+    item["text_encoding"] = parsed["text_encoding"]
+    # Surfaced rather than hidden: with more than one Päätös label, taking the last could pick
+    # an earlier stage's decision.
+    if parsed["paatos_labels"] > 1:
+        item["paatos_labels"] = parsed["paatos_labels"]
+    else:
+        item.pop("paatos_labels", None)
+
+    item["attachments"] = [
+        {
+            "group": a["group"],
+            "prefix": a["prefix"],
+            "title": a["title"],
+            "size": a["size"],
+            "url": urljoin(item_url, a["href"]),
+        }
+        for a in parsed["attachments"]
+    ]
+    item["proposals"] = _attribute_proposals(parsed["proposals"], roster)
+    if re.search(r"aloit", item.get("title") or "", re.I):
+        initiative = parse_initiative(parsed["text"], item["title"])
+        if initiative:
+            item["initiative"] = initiative
+
+    directions = parsed["directions"]
+    for vi, vote in enumerate(item["votes"], 1):
+        vote["parties"] = {
+            outcome: roster.tally(vote[outcome]) for outcome in ("jaa", "ei", "tyhja")
+        }
+        # What JAA/EI meant in this round, or None where the stated order could not be read.
+        # Never inferred from the tally — see parse.parse_directions.
+        direction = directions[vi - 1] if vi - 1 < len(directions) else None
+        if direction:
+            vote["direction"] = direction
+        else:
+            vote.pop("direction", None)
+        # Integrity guard. The named lists are authoritative (analysis counts names, not
+        # the summary). Cross-check against the stated totals: JAA/EI must agree. Older
+        # summary lines sometimes omit the tyhjä count while still naming the tyhjä voters
+        # — reconcile that by completing the total from the names, don't flag it. Flag only
+        # a real JAA/EI disagreement (e.g. two names run together by a missing comma).
+        totals = vote.get("totals")
+        if totals:
+            lengths = {k: len(vote[k]) for k in ("jaa", "ei", "tyhja")}
+            if lengths["jaa"] == totals["jaa"] and lengths["ei"] == totals["ei"]:
+                totals["tyhja"] = lengths["tyhja"]  # complete an omitted tyhjä total
+            elif lengths != totals:
+                vote["suspect"] = True
+                print(
+                    f"  WARNING {item['id']} vote {vi}: names {lengths} != totals {totals}",
+                    file=sys.stderr,
+                )
+    return item
+
+
 def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
     """Crawl one meeting and all its agenda items, attaching party tallies to votes."""
     meeting_url = muni.url(page="meeting", id=meeting_id)
@@ -121,34 +223,7 @@ def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict
 
     for item in meeting["items"]:
         item_url = muni.url(page="meetingitem", id=item["id"])
-        parsed = parse_item(fetcher.get(item_url))
-        item["url"] = item_url
-        item["decision"] = parsed["decision"]
-        item["votes"] = parsed["votes"]
-        if re.search(r"aloit", item.get("title") or "", re.I):
-            initiative = parse_initiative(parsed["text"], item["title"])
-            if initiative:
-                item["initiative"] = initiative
-        for vi, vote in enumerate(item["votes"], 1):
-            vote["parties"] = {
-                outcome: roster.tally(vote[outcome]) for outcome in ("jaa", "ei", "tyhja")
-            }
-            # Integrity guard. The named lists are authoritative (analysis counts names, not
-            # the summary). Cross-check against the stated totals: JAA/EI must agree. Older
-            # summary lines sometimes omit the tyhjä count while still naming the tyhjä voters
-            # — reconcile that by completing the total from the names, don't flag it. Flag only
-            # a real JAA/EI disagreement (e.g. two names run together by a missing comma).
-            totals = vote.get("totals")
-            if totals:
-                lengths = {k: len(vote[k]) for k in ("jaa", "ei", "tyhja")}
-                if lengths["jaa"] == totals["jaa"] and lengths["ei"] == totals["ei"]:
-                    totals["tyhja"] = lengths["tyhja"]  # complete an omitted tyhjä total
-                elif lengths != totals:
-                    vote["suspect"] = True
-                    print(
-                        f"  WARNING {item['id']} vote {vi}: names {lengths} != totals {totals}",
-                        file=sys.stderr,
-                    )
+        apply_item(item, fetcher.get(item_url), item_url, roster)
 
     body_slug = _slug(meeting.get("body") or "unknown")
     _write_json(DATA_ROOT / muni.slug / "meetings" / body_slug / f"{meeting_id}.json", meeting)

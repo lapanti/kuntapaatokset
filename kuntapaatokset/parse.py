@@ -428,24 +428,34 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
         kind = _proposal_kind(noun)
         if not kind:
             continue
-        body = re.sub(r"\s+", " ", text).strip(" :.") or None
+        body = re.sub(r"\s+", " ", text).strip(" :.")
+        # The chair often lists several proposals in one sentence ("... on jättänyt
+        # palautusehdotuksen ja jäsen X evästysehdotuksia seuraavasti: <first proposal>"), so
+        # the capture can open with a connective naming somebody else. Cut to the colon that
+        # introduces the proposals, or the text reads as though this proposer wrote that name.
+        intro = re.search(r"\bseuraava\w*\s*:\s*", body)
+        if intro:
+            body = body[intro.end() :].strip(" :.")
+        body = body or None
         key = (name, kind)
         if key in seen:
             continue
         seen.add(key)
-        out.append({"proposer": name, "kind": kind, "text": body})
+        out.append({"proposer": name, "kind": kind, "text": body, "source": "introduction"})
     for genitive, noun in _PROPOSAL_GENITIVE_RE.findall(kasittely):
         kind = _proposal_kind(noun)
         if not kind:
             continue
-        # Strip the genitive -n so the name can be matched against the roster.
-        name = genitive[:-1]
-        if any(name in (p["proposer"] or "") or (p["proposer"] or "") in name for p in out):
-            continue
+        # Stored as the minutes wrote it, genitive and all. Reversing the inflection needs the
+        # roster to say which candidate form is a real person, so that belongs to the caller.
+        name = genitive
         if (name, kind) in seen:
             continue
         seen.add((name, kind))
-        out.append({"proposer": name, "kind": kind, "text": None})
+        # `source: "order"` marks a name read out of the genitive in the voting-order sentence.
+        # It is a morphological guess ("Asian palauttamista" looks identical to a surname), so
+        # the caller must confirm it against the roster and drop it if it resolves to nobody.
+        out.append({"proposer": name, "kind": kind, "text": None, "source": "order"})
     return out
 
 
