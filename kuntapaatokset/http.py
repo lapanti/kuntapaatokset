@@ -22,6 +22,17 @@ DEFAULT_USER_AGENT = (
 )
 
 
+def cache_path(cache_dir: str | Path, url: str) -> Path:
+    """Where `url`'s cached response body lives.
+
+    The single source of truth for the cache key. Offline readers (the `reparse` backfill)
+    must resolve a URL to its cached page exactly the way `Fetcher` stored it — a duplicated
+    sha1 that normalizes the URL differently would miss silently rather than error.
+    """
+    key = hashlib.sha1(url.encode("utf-8")).hexdigest()
+    return Path(cache_dir) / f"{key}.html"
+
+
 def _pick_encoding(body: bytes, apparent: str | None, declared: str | None) -> str:
     """The encoding to decode `body` with.
 
@@ -55,8 +66,7 @@ class Fetcher:
         self._session.headers["User-Agent"] = user_agent
 
     def _cache_path(self, url: str) -> Path:
-        key = hashlib.sha1(url.encode("utf-8")).hexdigest()
-        return self.cache_dir / f"{key}.html"
+        return cache_path(self.cache_dir, url)
 
     def get(self, url: str, *, force: bool = False) -> str:
         """Return the response body for `url`, from cache unless `force` is set."""
