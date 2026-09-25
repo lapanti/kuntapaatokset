@@ -24,8 +24,94 @@ Walking skeleton. Working end-to-end:
   cohesion, a pairwise same-side agreement matrix (coalitions), **valtuustoaloite authorship
   by party** (who *drives*, not just how they vote), and a browsable list of contested items
   with decision text and permalinks. Writes `analysis/reports/`.
+- `reparse` — re-derive every item's fields from the cached pages, **offline**. No Fetcher is
+  constructed, so a cache miss is reported rather than fetched, and re-running writes nothing.
+- `query` — **offline** evidence bundle for a motive ("which parties have driven changes
+  motivated by fiscal discipline / nature preservation / pensioner benefits"). See below.
 
 Not built yet: viranhaltijapäätökset (`official_search`) and a SQLite query layer.
+
+## Decision texts
+
+Each agenda item stores the sections the minutes actually carry, sectioned off a closed label
+set covering Finnish, Swedish (`Beslut`, `Behandling`, `Redogörelse`) and the mac_roman
+mojibake spellings:
+
+```
+sections       paatos, paatosehdotus, kasittely, selostus, valmistelija, esittelija,
+               liitteet, oheismateriaali, tiedoksi, oikeusohjeet, lisaselvitykset
+proposals      [{proposer, party, kind, text, source}] — what was moved during handling
+attachments    [{group, prefix, title, size, url}] — permalink and title only, never downloaded
+lang           "fi" | "sv"          text_encoding  "ok" | "repaired"
+paatos_labels  present only when >1 Päätös label makes last-wins ambiguous
+decision       == sections.paatos
+votes[].direction  what JAA and EI meant in that round (see below), absent where unreadable
+```
+
+Item pages are Word/Aspose exports with no headings and no per-section classes, so the labels
+themselves are the only boundaries — hence a **closed** set: the flattened text holds 963
+label-shaped strings, and everything outside the set stays in the body of its section.
+
+### Vote direction — the one thing that makes a directional reading sourceable
+
+A raw JAA is not "in favour". What JAA and EI mean is fixed per vote by the
+**äänestysjärjestys** that the chair states and the minutes record verbatim:
+
+> …ne, jotka kannattavat **pohjaehdotusta** äänestävät **JAA**, ja ne, jotka kannattavat
+> **Jenny Mäkisen vastaehdotusta** äänestävät **EI**. Äänestysjärjestys hyväksyttiin.
+
+`votes[].direction` holds that, per round, with the verbatim `evidence` quote it came from:
+
+```
+jaa_label / ei_label  the sides as the minutes name them
+jaa_kind  / ei_kind   pohjaehdotus | vastaehdotus | jatkokasittely | evastys | other
+kind                  substantive | procedural_substantive | procedural_plain
+rationale             a procedural move's stated reason, from Käsittely only
+winner                "jaa" | "ei" | null      source  "parsed" | "agent"
+```
+
+Two deliberate refusals to guess. A side is normalized only on an explicit marker — everything
+else stays `other`. And where the number of order sentences does not equal the number of votes,
+**every** direction on that item is null: index-aligning across a gap would attach one round's
+meaning to another round's tally. That costs 33 of 167 votes, and it is the right side to err
+on. Coverage: 134 of 167 roll calls resolved, reported by `analyze`.
+
+**Procedural votes are not discarded.** `palautus valmisteluun evästyksin` — return to
+preparation *with instructions* — is the dominant procedural form, and the evästykset state
+what the majority wanted changed. That is a position, not a scheduling note, so those rounds
+are classified `procedural_substantive`, keep their rationale, and stay in query results. Only
+`procedural_plain` (pure timing, no stated reason) is set aside, and even then it is listed.
+
+## Querying what parties drive
+
+```bash
+python -m kuntapaatokset query -m kirkkonummi --list-motives
+python -m kuntapaatokset query -m kirkkonummi --motive nature_preservation
+python -m kuntapaatokset query -m kirkkonummi --motive fiscal_discipline --party kok --json
+python -m kuntapaatokset query -m kirkkonummi --motive-text "eläkeläis|ikäänty|omaishoi"
+```
+
+A **motive** is why a change might be wanted, and it is a second axis orthogonal to the themes
+in `issues.py`: fiscal discipline turns up in kaavoitus, services and personnel alike, so it is
+not a 13th theme. `config/motives.yaml` holds ten reviewed motives; `--motive-text` takes your
+own stems and the bundle marks them `stem_source: "caller"`. Stems are matched over title,
+päätösehdotus, päätös and käsittely — never `selostus`, since an item whose only mention of a
+motive is in officer-written background was not argued on that basis by anyone.
+
+The bundle returns matched items with their votes, directions, proposals and permalinks, plus
+signed initiatives, dissents, a `procedural_plain` bucket, an explicit `unresolved` bucket, and
+`caveats`. Every roster party is emitted, including `n: 0` rows.
+
+**The one computed number, `initiative_drive`, counts signed initiatives and dissents only —
+never votes.** Whether a vote was *for* or *against* a motive is a property of the
+*(vote, motive)* pair, not of the vote: the record shows a party voted EI and that EI meant
+"Kaurilan muutosehdotus", but only reading what Kaurila proposed says which way that pushed.
+Summing votes into a for/against figure would assert what the record does not say. An aloite,
+by contrast, is directional on its own, because its title states the change its signatory
+wants — though even then `initiative_drive` reads as *who drives change in this area*, not *who
+supports the motive*: an initiative to increase logging matches the nature stems while opposing
+preservation. So the tool supplies record and the caller supplies the judgement; the steps are
+printed with every result and carried as `_meta.caller_must`.
 
 ## Setup
 
@@ -59,7 +145,8 @@ Output is written under `data/<municipality>/`:
 ```
 data/kirkkonummi/
   bodies.json
-  meetings/<body>/<meeting_id>.json   # items, decisions, votes + per-party tallies
+  meetings/<body>/<meeting_id>.json   # items, section texts, votes + per-party tallies,
+                                      # proposals, attachments, vote direction
 ```
 
 Cached HTTP responses go in `.cache/` (gitignored). Re-runs and re-parses hit the cache;

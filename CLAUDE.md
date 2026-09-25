@@ -17,7 +17,9 @@ is a tree of JSON files under `data/<municipality>/`, plus generated reports und
   pohjaehdotus vs vastaehdotus), so a JAA can mean either side depending on the day. Never state or
   imply a directional position from a vote without having read that vote's actual proposal/decision
   text. Framing-independent metrics (cohesion, same-side agreement, initiative authorship) are safe;
-  directional claims are not, unless sourced.
+  directional claims are not, unless sourced. **Where that source now exists**, it is
+  `votes[].direction` with its verbatim `evidence` quote — 134 of 167 roll calls. For the other 33
+  the order could not be read, and a directional claim about them is unavailable, not just shaky.
 - **Never impute a vote.** Where the minutes record no roll call (items pass *yksimielisesti*),
   party positions come only from signed initiatives, presenter proposals, and dissents — never from
   a guessed vote.
@@ -72,6 +74,25 @@ backbones they build on (`*-party-behavior.*`, `*-issues-scaffold.*`) stay track
   the per-party split, `⚠` on parser-flagged votes and a permalink per item — it never labels a
   side. If the meeting is not on disk, it prints the crawl command instead of fetching. The other
   repos are pointed here by a guard rule that blocks WebFetch of `kirkkonummi.oncloudos.com`.
+- **Ask what a party would back** → `python3 -m kuntapaatokset query -m <muni> --motive <key>`
+  (`--list-motives` for the taxonomy in `config/motives.yaml`, `--motive-text "<stems>"` for your
+  own, `--json` for the bundle). Offline. Returns a **sourced evidence bundle**: matched items
+  with their votes, `direction`, `proposals` and permalinks, plus signed initiatives, dissents,
+  a `procedural_plain` bucket and an explicit `unresolved` bucket. The one computed number,
+  `initiative_drive`, counts initiatives and dissents **only** — never vote tallies, because
+  direction-relative-to-a-motive is a property of the *(vote, motive)* pair, not of the vote.
+  Read `_meta.caller_must` before drawing any conclusion: the tool supplies record, you supply
+  the judgement.
+- **Read what a decision actually said** → item `sections` in
+  `data/<muni>/meetings/<body>/<id>.json` (`paatos`, `paatosehdotus`, `kasittely`, `selostus`, …)
+  and `votes[].direction`, which records what JAA and EI meant in that round with a verbatim
+  `evidence` quote. `direction` absent or null means the äänestysjärjestys could not be read —
+  then a directional claim about that vote is **not** available, not merely uncertain. Procedural
+  rounds (`palautus valmisteluun evästyksin` and the like) are `procedural_substantive` and carry
+  a `rationale`: they are political, not scheduling, so do not dismiss them.
+- **Backfill or re-derive item fields** → `python3 -m kuntapaatokset reparse -m <muni>`
+  (`--dry-run`, `--body`, `--limit`). Reads `.cache/` only and never fetches; a cache miss exits
+  non-zero and names the crawl command. Idempotent.
 - **Build or update the dataset** → the `/update-dataset` skill (`.claude/skills/update-dataset/`).
   Create-from-nothing and the update flow (resumable crawls, `--force`, new terms, verification).
 - **Write the "issues parties drive" report** → the `/issues-report` skill
