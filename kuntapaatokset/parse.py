@@ -470,10 +470,17 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
 # "ne, jotka", several support verbs, and the typo "äänestätävät" — hence `[aä]{2}nest\w+`
 # rather than a literal. Note the minutes never use the word "äänestysesitys"; the phrase is
 # "Puheenjohtaja ehdotti ... Äänestysjärjestys hyväksyttiin."
-_SUPPORT = r"(?:kannattavat|kannattaa|hyväksyvät|puoltavat)"
+# `kannatta\w*` rather than a list of exact forms: the minutes contain "ne jotka kannattava
+# Edla Niemen vastaehdotusta" (missing the final t) three separate times, and requiring the
+# correct conjugation silently dropped those roll calls into the unresolved bucket.
+_SUPPORT = r"(?:kannatta\w*|hyväksyv\w*|puolta\w*)"
+# The minutes come out of a document converter that sometimes splits a word with a stray space
+# ("ne, jot ka kannattavat", "ä änestävät"), so the two fixed words tolerate internal whitespace.
+_JOTKA = r"jot\s*ka"
+_AANESTAA = r"[aä]\s*[aä]\s*nest\w*"
 _ORDER_RE = re.compile(
-    rf"ne,?\s+jotka\s+{_SUPPORT}\s+(?P<a>.{{3,170}}?)\s*,?\s*[aä]{{2}}nest\w+\s+JAA\b"
-    rf".{{0,80}}?ne,?\s+jotka\s+{_SUPPORT}\s+(?P<b>.{{3,170}}?)\s*,?\s*[aä]{{2}}nest\w+\s+EI\b",
+    rf"ne,?\s+{_JOTKA}\s+{_SUPPORT}\s+(?P<a>.{{3,170}}?)\s*,?\s*{_AANESTAA}\s+JAA\b"
+    rf".{{0,80}}?ne,?\s+{_JOTKA}\s+{_SUPPORT}\s+(?P<b>.{{3,170}}?)\s*,?\s*{_AANESTAA}\s+EI\b",
     re.I | re.S,
 )
 
@@ -483,7 +490,9 @@ _BASE_PROPOSAL_RE = re.compile(
     re.I,
 )
 _PROCEDURAL_SIDE_RE = re.compile(r"jatkok[aä]sittely|pöydä|pöydel|palaut", re.I)
-_COUNTER_SIDE_RE = re.compile(r"vastaehdot|vastaesity|muutosehdot|muutosesity|lisäys", re.I)
+_COUNTER_SIDE_RE = re.compile(
+    r"vastaehdot|vastaesity|muutosehdot|muutosesity|lisäys|hylkäy", re.I
+)
 # An evästys vote accepts or rejects an instruction to the preparers: procedural in form,
 # substantive in content, which is why it gets a side kind of its own rather than "other".
 _EVASTYS_SIDE_RE = re.compile(r"evästy", re.I)
