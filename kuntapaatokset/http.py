@@ -8,14 +8,34 @@ instead of the server.
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from pathlib import Path
 
 import requests
 
+# The charset the document declares about itself, read from the raw bytes before decoding.
+_META_CHARSET_RE = re.compile(rb"""charset=["']?\s*([A-Za-z0-9_-]+)""", re.I)
+
 DEFAULT_USER_AGENT = (
     "kuntapaatokset/0.1 (municipal-decision research; contact: lauri@laurilavanti.fi)"
 )
+
+
+def _pick_encoding(body: bytes, apparent: str | None, declared: str | None) -> str:
+    """The encoding to decode `body` with.
+
+    oncloudos serves latin-1 and utf-8 inconsistently, so this used to trust requests'
+    `apparent_encoding` unconditionally. On the pages that declare ISO-8859-1 chardet guesses
+    `mac_roman` instead, which decodes `Päätös` as `P‰‰tˆs` — the page's own declaration is
+    right there in the bytes and is the more reliable signal, so prefer it.
+    """
+    m = _META_CHARSET_RE.search(body[:2048])
+    if m:
+        charset = m.group(1).decode("ascii", "ignore").lower()
+        if charset in ("iso-8859-1", "latin-1", "latin1", "iso8859-1"):
+            return "iso-8859-1"
+    return apparent or declared or "utf-8"
 
 
 class Fetcher:
@@ -50,9 +70,7 @@ class Fetcher:
         resp = self._session.get(url, timeout=self.timeout)
         self._last_request = time.monotonic()
         resp.raise_for_status()
-        # oncloudos serves latin-1/utf-8 inconsistently; requests' apparent_encoding is
-        # more reliable than the declared charset for these pages.
-        resp.encoding = resp.apparent_encoding or resp.encoding
+        resp.encoding = _pick_encoding(resp.content, resp.apparent_encoding, resp.encoding)
         text = resp.text
         cached.write_text(text, encoding="utf-8")
         return text
