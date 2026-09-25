@@ -298,9 +298,13 @@ def parse_sections(text: str) -> dict[str, str]:
     first, or the earlier lautakunta/kunnanhallitus stages overwrite the current body's
     sections with their own.
 
-    Where a label occurs more than once, `paatos` takes the last (matching the long-standing
-    `_decision` behaviour, since the body's own decision follows its deliberation), attachment
-    lists concatenate, and anything else takes the first.
+    Where a label occurs more than once the **last** occurrence wins, and attachment lists
+    concatenate. Last-wins because a single item page can carry several handling stages inline —
+    the lautakunta's, then the kunnanhallitus's, then this meeting's — without a
+    `Päätöshistoria` heading to split on, and the body's own stage is the final one. 34 items
+    have more than one `Käsittely` and 197 more than one `Päätös`; taking the first `Käsittely`
+    attributed an earlier stage's deliberation, and therefore its proposals and its stated
+    rationale, to this body's votes.
     """
     marks = [(m.start(), m.end(), SECTION_LABELS[m.group(1)]) for m in _SECTION_RE.finditer(text)]
     sections: dict[str, str] = {}
@@ -312,7 +316,7 @@ def parse_sections(text: str) -> dict[str, str]:
             continue
         if key in _CONCAT_SECTIONS and key in sections:
             sections[key] = f"{sections[key]}\n{body}"
-        elif key == "paatos" or key not in sections:
+        else:
             sections[key] = body
     return sections
 

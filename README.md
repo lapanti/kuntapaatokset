@@ -96,9 +96,10 @@ minutes state no order at all, `unresolved` is the permanent and correct answer.
 
 **Procedural votes are not discarded.** `palautus valmisteluun evästyksin` — return to
 preparation *with instructions* — is the dominant procedural form, and the evästykset state
-what the majority wanted changed. That is a position, not a scheduling note, so those rounds
-are classified `procedural_substantive`, keep their rationale, and stay in query results. Only
-`procedural_plain` (pure timing, no stated reason) is set aside, and even then it is listed.
+what the majority wanted changed. That is a position, not a scheduling note, so those rounds are
+classified `procedural_substantive`, keep their `rationale`, and stay in query results. All 33
+procedural rounds in the record carry a stated reason; `procedural_plain` (pure timing, no reason
+given) currently matches none of them, and is listed rather than dropped if it ever does.
 
 ## Querying what parties drive
 
