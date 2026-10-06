@@ -1,4 +1,10 @@
-"""High-level crawl operations that combine fetch + parse and write JSON to `data/`."""
+"""High-level crawl operations that combine fetch + parse and write JSON to `data/`.
+
+The portal-specific part — URLs, page layouts, how an item document is turned into the parsed
+dict `apply_item` consumes — lives in an engine (`OncloudosEngine` here, `ktweb.Engine`).
+Everything after that, from roster attribution to the integrity guard on vote totals, is
+shared, so every engine writes the same record.
+"""
 
 from __future__ import annotations
 
@@ -12,6 +18,7 @@ import requests
 from pathlib import Path
 from urllib.parse import urljoin
 
+from . import ktweb
 from .config import Municipality
 from .elections import build_roster
 from .http import Fetcher, cache_path
@@ -20,6 +27,40 @@ from .roster import Roster
 from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
+
+
+class OncloudosEngine:
+    """Dynasty/CloudOS: `DREQUEST.PHP?page=…&id=…` pages, parsed by `parse`."""
+
+    def bodies(self, muni: Municipality, fetcher: Fetcher) -> list[dict]:
+        bodies = parse_bodies(fetcher.get(muni.url(page="meeting_frames")))
+        for b in bodies:
+            b["url"] = muni.url(page="meetings", id=b["id"])
+        return bodies
+
+    def body_page(self, muni: Municipality, fetcher: Fetcher, body_id: str) -> dict:
+        return parse_body_page(fetcher.get(muni.url(page="meetings", id=body_id)))
+
+    def meeting(self, muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
+        url = muni.url(page="meeting", id=meeting_id)
+        meeting = parse_meeting(fetcher.get(url))
+        meeting["url"] = url
+        return meeting
+
+    def item_url(self, muni: Municipality, item: dict) -> str:
+        return muni.url(page="meetingitem", id=item["id"])
+
+    def item_sources(self, muni: Municipality, item: dict, read_text, read_bytes) -> dict | None:
+        """The item page, or None when it is unavailable (reparse: not cached)."""
+        page = read_text(self.item_url(muni, item))
+        return None if page is None else {"page": page}
+
+    def parse_item(self, muni: Municipality, sources: dict, meeting: dict) -> dict:
+        return parse_item(sources["page"])
+
+
+def engine_for(muni: Municipality):
+    return ktweb.Engine() if muni.engine == "ktweb" else OncloudosEngine()
 
 
 def _write_json(path: Path, obj: dict | list) -> Path:
@@ -66,10 +107,7 @@ def roster_for_meeting(muni: Municipality, rosters: dict[str, Roster], meeting: 
 
 
 def crawl_bodies(muni: Municipality, fetcher: Fetcher) -> list[dict]:
-    url = muni.url(page="meeting_frames")
-    bodies = parse_bodies(fetcher.get(url))
-    for b in bodies:
-        b["url"] = muni.url(page="meetings", id=b["id"])
+    bodies = engine_for(muni).bodies(muni, fetcher)
     _write_json(DATA_ROOT / muni.slug / "bodies.json", bodies)
     return bodies
 
@@ -152,22 +190,23 @@ def _attribute_proposals(proposals: list[dict], roster: Roster) -> list[dict]:
 
 def apply_item(
     item: dict,
-    page: str,
+    parsed: dict,
     item_url: str,
     roster: Roster,
     *,
     attachment_bytes: Callable[[str], bytes | None] | None = None,
 ) -> dict:
-    """Fill one agenda item from its page.
+    """Fill one agenda item from its parsed document (`parse.parse_item` or `ktweb.parse_item`).
 
     Shared by the live crawl and the offline `reparse` backfill so the two cannot produce
     different records from the same bytes.
 
     `attachment_bytes(url)` returns a PDF attachment's bytes, or None when it is unavailable
-    (reparse: not cached). It is consulted only when the page text itself records no roll
-    call and the item lists an äänestyslista attachment — Espoo's layout, see `votepdf`.
+    (reparse: not cached). It is consulted when the document text itself records no roll
+    call (Espoo's layout, see `votepdf`), or when the engine marks the attachment as the roll
+    call of record with `prefer_attachment_votes` (Vantaa, whose text names voters by surname
+    at best). The text's votes stand only if no attachment yields any.
     """
-    parsed = parse_item(page)
     item["url"] = item_url
     item["decision"] = parsed["decision"]
     item["sections"] = parsed["sections"]
@@ -180,25 +219,33 @@ def apply_item(
     else:
         item.pop("paatos_labels", None)
 
-    item["attachments"] = [
-        {
-            "group": a["group"],
-            "prefix": a["prefix"],
-            "title": a["title"],
-            "size": a["size"],
-            "url": urljoin(item_url, a["href"]),
-        }
-        for a in parsed["attachments"]
-    ]
+    if parsed["attachments"] is not None:
+        item["attachments"] = [
+            {
+                "group": a["group"],
+                "prefix": a["prefix"],
+                "title": a["title"],
+                "size": a["size"],
+                "url": urljoin(item_url, a["href"]),
+            }
+            for a in parsed["attachments"]
+        ]
+    else:
+        # The attachments page was not available (reparse without it in cache): keep the
+        # list an earlier crawl stored rather than erase the permalinks.
+        item.setdefault("attachments", [])
     previous = item.get("votes") or []
-    item["votes"] = parsed["votes"]
-    if not item["votes"] and attachment_bytes is not None:
+    text_votes = parsed["votes"]
+    item["votes"] = text_votes
+    if attachment_bytes is not None and (not text_votes or parsed.get("prefer_attachment_votes")):
         votes, unavailable = _votes_from_attachments(item, attachment_bytes)
         if unavailable and not votes and all(v.get("source") == "aanestyslista" for v in previous):
             # Reparse without the PDF in cache: keep what an earlier crawl read from it rather
             # than erase a recorded roll call. The miss has already been reported.
             votes = previous
-        item["votes"] = votes
+        if votes:
+            _carry_text_rationale(votes, text_votes, parsed["directions"])
+            item["votes"] = votes
     item["proposals"] = _attribute_proposals(parsed["proposals"], roster)
     if re.search(r"aloit", item.get("title") or "", re.I):
         initiative = parse_initiative(parsed["text"], item["title"])
@@ -238,6 +285,37 @@ def apply_item(
                     file=sys.stderr,
                 )
     return item
+
+
+def _carry_text_rationale(
+    votes: list[dict], text_votes: list[dict], text_directions: list[dict | None]
+) -> None:
+    """Give a report-sourced procedural vote the rationale the minutes stated for it.
+
+    A report header says only "JAA=käsittelyn jatkaminen EI=palautus"; the kasittely prose
+    says what the palautus asked for, which is the political content. The join is by tally,
+    the same content-verified key `parse.parse_directions` uses: the text vote must be the
+    only one with the report vote's (JAA, EI) counts, and the report vote must still be
+    `procedural_plain`. Nothing else is copied — the report's own labels and winner stand.
+    """
+    by_tally: dict[tuple[int, int], list[int]] = {}
+    for index, v in enumerate(text_votes):
+        t = v.get("totals") or {}
+        if "jaa" in t and "ei" in t:
+            by_tally.setdefault((t["jaa"], t["ei"]), []).append(index)
+    for vote in votes:
+        direction = vote.get("direction")
+        totals = vote.get("totals")
+        if not direction or direction.get("kind") != "procedural_plain" or not totals:
+            continue
+        matches = by_tally.get((totals["jaa"], totals["ei"]), [])
+        if len(matches) != 1:
+            continue
+        source = text_directions[matches[0]] if matches[0] < len(text_directions) else None
+        if source and source.get("rationale"):
+            direction["rationale"] = source["rationale"]
+            direction["kind"] = "procedural_substantive"
+            direction["rationale_source"] = "kasittely"
 
 
 def _votes_from_attachments(
@@ -286,17 +364,21 @@ def _votes_from_attachments(
 
 def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
     """Crawl one meeting and all its agenda items, attaching party tallies to votes."""
-    meeting_url = muni.url(page="meeting", id=meeting_id)
-    meeting = parse_meeting(fetcher.get(meeting_url))
+    engine = engine_for(muni)
+    meeting = engine.meeting(muni, fetcher, meeting_id)
     meeting["id"] = meeting_id
-    meeting["url"] = meeting_url
     # Attribute with the roster of this meeting's council term (None if it predates all terms).
     roster = roster_for_meeting(muni, load_rosters(muni), meeting) or Roster({})
 
     for item in meeting["items"]:
-        item_url = muni.url(page="meetingitem", id=item["id"])
+        item_url = engine.item_url(muni, item)
+        sources = engine.item_sources(muni, item, fetcher.get, fetcher.get_bytes)
         apply_item(
-            item, fetcher.get(item_url), item_url, roster, attachment_bytes=fetcher.get_bytes
+            item,
+            engine.parse_item(muni, sources, meeting),
+            item_url,
+            roster,
+            attachment_bytes=fetcher.get_bytes,
         )
 
     body_slug = _slug(meeting.get("body") or "unknown")
@@ -317,8 +399,7 @@ def crawl_body(
     Resumable: meetings already on disk are skipped unless `force`. `limit` crawls only the
     most recent N meetings (the list is newest-first).
     """
-    page = fetcher.get(muni.url(page="meetings", id=body_id))
-    info = parse_body_page(page)
+    info = engine_for(muni).body_page(muni, fetcher, body_id)
     body_slug = _slug(info["body"] or f"body-{body_id}")
     meeting_ids = info["meeting_ids"]
     if limit is not None:
@@ -381,6 +462,12 @@ def reparse(
 
     stats = {"meetings": 0, "items": 0, "misses": 0, "pdf_misses": 0, "written": 0, "unchanged": 0}
     missing: list[str] = []
+    engine = engine_for(muni)
+
+    def cached_text(url: str) -> str | None:
+        # Same cache key `Fetcher.get` writes; None on a miss.
+        path = cache_path(cache_dir, url)
+        return path.read_text(encoding="utf-8") if path.exists() else None
 
     def cached_bytes(url: str) -> bytes | None:
         # Same cache key `Fetcher.get_bytes` writes; None on a miss, which the caller reports
@@ -395,15 +482,15 @@ def reparse(
         meeting = json.loads(path.read_text(encoding="utf-8"))
         roster = roster_for_meeting(muni, rosters, meeting) or Roster({})
         for item in meeting.get("items", []):
-            item_url = muni.url(page="meetingitem", id=item["id"])
-            cached = cache_path(cache_dir, item_url)
-            if not cached.exists():
+            item_url = engine.item_url(muni, item)
+            sources = engine.item_sources(muni, item, cached_text, cached_bytes)
+            if sources is None:
                 stats["misses"] += 1
                 missing.append(item["id"])
                 continue
             apply_item(
                 item,
-                cached.read_text(encoding="utf-8"),
+                engine.parse_item(muni, sources, meeting),
                 item_url,
                 roster,
                 attachment_bytes=cached_bytes,
