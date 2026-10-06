@@ -105,8 +105,125 @@ def pdf_text(data: bytes) -> str:
     return proc.stdout.decode("utf-8", errors="replace")
 
 
+# --- Vantaa's "Äänestysraportti" (KTweb) -----------------------------------------------------
+#
+# A different voting system, so a different report. One PDF holds every roll call of the item,
+# each opened by a `Vote name:` line that is the äänestysjärjestys itself:
+#
+#     Vote name:        JAA=käsittelyn jatkaminen EI=palautus
+#     Agenda name:      § 9 Talousarvio 2026 ja taloussuunnitelma 2026–2029
+#     Total Voting Results
+#     Votes: 67
+#     JAA               55           82,1%
+#     EI                12           17,9%
+#     Tyhjää            0            0%
+#     Group Voting Results        (per-party counts, same three lines per party)
+#     Individual Voting Results
+#     JAA
+#     Riku Aalto                  sdp
+#     EI
+#     Juha Järä                   ps
+#     Tyhjää
+#     Paula Lehmuskallio          kok
+#
+# Names are "Etunimi Sukunimi" and each carries the party the report itself states. The totals
+# are the lines with a percentage — the per-party lines have none, which keeps them apart.
+_REPORT_MARK = "Vote name:"
+_REPORT_HEADER_RE = re.compile(
+    r"Vote name:[ \t]*JAA\s*=\s*(?P<a>[^\n]*?)\s+EI\s*=\s*(?P<b>[^\n]*?)\s*$", re.M
+)
+_REPORT_SECTION_RE = re.compile(r"Agenda name:[^\n]*?§\s*(\d+)")
+_REPORT_TOTAL_RE = {
+    "jaa": re.compile(r"^\s*JAA\s+(\d+)\s+[\d,]+\s*%", re.M),
+    "ei": re.compile(r"^\s*EI\s+(\d+)\s+[\d,]+\s*%", re.M),
+    "tyhja": re.compile(r"^\s*Tyhjää\s+(\d+)\s+[\d,]+\s*%", re.M),
+}
+_REPORT_VOTERS_START = "Individual Voting Results"
+_REPORT_OUTCOME_RE = re.compile(r"^\s*(JAA|EI|Tyhjää)\s*$")
+_REPORT_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<party>\S+)\s*$")
+_REPORT_OUTCOME_KEY = {"JAA": "jaa", "EI": "ei", "Tyhjää": "tyhja"}
+
+
+def _parse_vote_report(text: str) -> list[dict]:
+    """Every vote in one Vantaa Äänestysraportti; same shape as `parse_vote_pdf` returns.
+
+    One addition: `recorded_parties` maps each voter to the party the report prints beside
+    them. It is the record's own statement, kept separate from the roster-derived `parties`
+    tally the crawl attaches, so the two can be checked against each other.
+    """
+    from .parse import _side_kind
+
+    text = text.replace("\f", "\n")
+    starts = [m.start() for m in re.finditer(re.escape(_REPORT_MARK), text)]
+    votes: list[dict] = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(text)
+        block = text[start:end]
+        section = _REPORT_SECTION_RE.search(block)
+        section_label = f"§ {section.group(1)}" if section else None
+
+        vote: dict = {"jaa": [], "ei": [], "tyhja": [], "source": "aanestyslista"}
+        recorded: dict[str, str] = {}
+        voters_at = block.find(_REPORT_VOTERS_START)
+        head = block[:voters_at] if voters_at != -1 else block
+        if voters_at != -1:
+            current: str | None = None
+            for line in block[voters_at + len(_REPORT_VOTERS_START):].splitlines():
+                o = _REPORT_OUTCOME_RE.match(line)
+                if o:
+                    current = _REPORT_OUTCOME_KEY[o.group(1)]
+                    continue
+                v = _REPORT_VOTER_RE.match(line)
+                if v and current:
+                    name = re.sub(r"\s+", " ", v.group("name"))
+                    vote[current].append(name)
+                    recorded[name] = v.group("party")
+        totals = {}
+        for key, rx in _REPORT_TOTAL_RE.items():
+            t = rx.search(head)
+            if t:
+                totals[key] = int(t.group(1))
+        if {"jaa", "ei"} <= totals.keys():
+            totals.setdefault("tyhja", 0)
+            vote["totals"] = totals
+        if recorded:
+            vote["recorded_parties"] = recorded
+        if section_label:
+            vote["section"] = section_label
+
+        h = _REPORT_HEADER_RE.search(block)
+        if h:
+            jaa_label = h.group("a").strip(" ,:.")
+            ei_label = h.group("b").strip(" ,:.")
+            jaa_kind = _side_kind(jaa_label)
+            ei_kind = _side_kind(ei_label)
+            procedural = bool({"jatkokasittely", "evastys"} & {jaa_kind, ei_kind})
+            winner = None
+            if "totals" in vote and vote["totals"]["jaa"] != vote["totals"]["ei"]:
+                winner = "jaa" if vote["totals"]["jaa"] > vote["totals"]["ei"] else "ei"
+            evidence = re.sub(r"\s+", " ", h.group(0)).strip()
+            if section_label:
+                evidence = f"{evidence} ({section_label}, äänestysraportti)"
+            vote["direction"] = {
+                "jaa_label": jaa_label,
+                "ei_label": ei_label,
+                "jaa_kind": jaa_kind,
+                "ei_kind": ei_kind,
+                "kind": "procedural_plain" if procedural else "substantive",
+                "rationale": None,
+                "winner": winner,
+                "source": "aanestyslista",
+                "evidence": evidence,
+            }
+        votes.append(vote)
+    return votes
+
+
 def parse_vote_pdf(text: str) -> list[dict]:
     """Every vote in one Äänestystulosraportti, in the PDF's own order.
+
+    Two report layouts exist: Espoo's Cloudmeeting report (below) and Vantaa's
+    `Vote name:` report (`_parse_vote_report`). The text says which it is.
 
     Each vote is shaped like `parse.parse_votes` output (`jaa`/`ei`/`tyhja` name lists plus
     `totals`) with two additions: `source: "aanestyslista"` and a `direction` built from the
@@ -118,6 +235,9 @@ def parse_vote_pdf(text: str) -> list[dict]:
     stated count, not an inference about what the minutes meant.
     """
     from .parse import _side_kind  # shared markers; kept private there on purpose
+
+    if _REPORT_MARK in text:
+        return _parse_vote_report(text)
 
     section = _SECTION_RE.search(text)
     section_label = f"§ {section.group(1)}" if section else None

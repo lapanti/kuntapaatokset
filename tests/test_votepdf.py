@@ -206,3 +206,82 @@ Hertell Sirpa              Ei
 
 if __name__ == "__main__":
     unittest.main()
+
+
+VANTAA_REPORT = """\
+Vote name:        JAA=käsittelyn jatkaminen EI=palautus
+
+Vote subject:
+
+Meeting:                        Vantaan valtuuston kokous 17.11.2025
+Agenda name:                    § 9 Talousarvio 2026 ja taloussuunnitelma 2026–2029
+Total Voting Results
+
+Votes: 4
+
+JAA                                            2           50%
+EI                                             1           25%
+Tyhjää                                         1           25%
+Group Voting Results
+kok
+JAA                                            1
+EI                                             0
+Tyhjää                                         1
+Individual Voting Results
+
+JAA
+Riku Aalto                  sdp
+Sirpa Siru Kauppinen        vihr
+
+EI
+Juha Järä                   ps
+\x0cTyhjää
+Paula Lehmuskallio   kok
+Vote name:             JAA= pohja EI= Kasonen
+
+Agenda name:           § 6 Talousarvio 2026 / PT
+Total Voting Results
+
+Votes: 2
+
+JAA                                   1            50%
+EI                                    1            50%
+Tyhjää                                0            0%
+Individual Voting Results
+
+JAA
+Faysal Abdi                 sdp
+
+EI
+Mika Kasonen                kok
+"""
+
+
+class VantaaReportTest(unittest.TestCase):
+    """Vantaa's KTweb report: `Vote name: JAA=… EI=…`, names "Etunimi Sukunimi" with party."""
+
+    def test_two_votes_with_recorded_parties(self):
+        first, second = parse_vote_pdf(VANTAA_REPORT)
+        self.assertEqual(first["totals"], {"jaa": 2, "ei": 1, "tyhja": 1})
+        self.assertEqual(first["jaa"], ["Riku Aalto", "Sirpa Siru Kauppinen"])
+        self.assertEqual(first["ei"], ["Juha Järä"])
+        self.assertEqual(first["tyhja"], ["Paula Lehmuskallio"])  # after a page break
+        self.assertEqual(first["recorded_parties"]["Sirpa Siru Kauppinen"], "vihr")
+        self.assertEqual(first["section"], "§ 9")
+        d = first["direction"]
+        self.assertEqual((d["jaa_label"], d["ei_label"]), ("käsittelyn jatkaminen", "palautus"))
+        self.assertEqual(d["ei_kind"], "jatkokasittely")
+        self.assertEqual(d["kind"], "procedural_plain")
+        self.assertEqual(d["winner"], "jaa")
+        self.assertEqual(d["source"], "aanestyslista")
+        self.assertIn("äänestysraportti", d["evidence"])
+        # The second block never inherits the first block's voters, and 1-1 has no winner.
+        self.assertEqual(second["jaa"], ["Faysal Abdi"])
+        self.assertEqual(second["ei"], ["Mika Kasonen"])
+        self.assertEqual(second["tyhja"], [])
+        self.assertEqual(second["direction"]["jaa_kind"], "pohjaehdotus")
+        self.assertIsNone(second["direction"]["winner"])
+
+    def test_report_title_is_a_vote_attachment(self):
+        self.assertTrue(is_vote_attachment("Äänestysraportti kv 17.11.2025 § 9"))
+        self.assertTrue(is_vote_attachment("Äänestysraportti KH 4.11.2025 § 6 Kasonen"))
