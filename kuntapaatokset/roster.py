@@ -56,18 +56,35 @@ def genitive_candidates(name: str) -> list[str]:
 
 
 class Roster:
-    def __init__(self, mapping: dict[str, str]) -> None:
+    def __init__(
+        self, mapping: dict[str, str], candidates: dict[str, list[dict]] | None = None
+    ) -> None:
         self._by_name = {normalize(k): v for k, v in mapping.items()}
+        # Optional {name: [candidacy, …]} for the person-level join (`candidate`). Kept apart
+        # from the party map so overrides and fallbacks never invent a candidacy.
+        self._candidates = {normalize(k): v for k, v in (candidates or {}).items()}
 
     def party(self, name: str) -> str | None:
+        key = self.key(name)
+        return self._by_name[key] if key is not None else None
+
+    def candidate(self, name: str) -> list[dict] | None:
+        """The candidacies the matched roster entry has, or None. Matched with exactly the
+        rules `party` uses, so a name gets a candidacy only where it also gets its party
+        from the same entry."""
+        key = self.key(name)
+        return self._candidates.get(key) if key is not None else None
+
+    def key(self, name: str) -> str | None:
+        """The normalized roster entry `name` matches, or None."""
         n = normalize(name)
         if n in self._by_name:
-            return self._by_name[n]
+            return n
         tokens = n.split()
         if len(tokens) == 2:
             reversed_name = " ".join(reversed(tokens))
             if reversed_name in self._by_name:
-                return self._by_name[reversed_name]
+                return reversed_name
         # A trailing middle name the candidate file omits: "Särkijärvi Jouni J", "Jama Mohamed
         # Ali", "Sistonen Markku Markku" (Espoo's äänestyslista) are roster "Särkijärvi Jouni",
         # "Jama Mohamed", "Sistonen Markku". The exact form was tried first, so a roster that
@@ -77,13 +94,13 @@ class Roster:
             # "af Hällström Nina".
             rotated = " ".join(tokens[1:] + tokens[:1])
             if rotated in self._by_name:
-                return self._by_name[rotated]
+                return rotated
             # "Anni Juulia Tuomainen" (Vantaa's report, first names first) is roster
             # "Tuomainen Anni Juulia".
             surname_first = " ".join(tokens[-1:] + tokens[:-1])
             if surname_first in self._by_name:
-                return self._by_name[surname_first]
-            return self.party(" ".join(tokens[:-1]))
+                return surname_first
+            return self.key(" ".join(tokens[:-1]))
         return None
 
     def parties(self) -> set[str]:

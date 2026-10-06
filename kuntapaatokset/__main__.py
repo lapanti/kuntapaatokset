@@ -8,6 +8,7 @@ Commands:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from . import config, query, show
@@ -48,6 +49,11 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser(
         "analyze", parents=[common], help="party-behavior report over crawled votes (offline)"
+    )
+
+    sub.add_parser(
+        "persons", parents=[common],
+        help="voter -> vaalit.fi candidacy join table, data/<muni>/persons.json (offline)"
     )
 
     sub.add_parser(
@@ -110,6 +116,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"coverage on crawled in-term meetings: {matched}/{total} voter names matched")
             for name in unmatched:
                 print(f"  UNMATCHED: {name}")
+
+    elif args.command == "persons":
+        from . import persons
+
+        path = persons.write(muni)
+        meta = json.loads(path.read_text(encoding="utf-8"))["_meta"]
+        print(f"  {path}: {meta['counts']}")
 
     elif args.command == "analyze":
         report, md_path = write_report(muni)

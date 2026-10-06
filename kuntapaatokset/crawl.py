@@ -20,7 +20,7 @@ from urllib.parse import urljoin
 
 from . import ktweb, prosevotes
 from .config import Municipality
-from .elections import build_roster
+from .elections import build_candidates, build_roster
 from .http import Fetcher, cache_path
 from .parse import (
     iso_date,
@@ -86,6 +86,20 @@ def roster_path(muni: Municipality, election: str) -> Path:
     return DATA_ROOT / muni.slug / f"roster-{election}.json"
 
 
+def candidates_path(muni: Municipality, election: str) -> Path:
+    return DATA_ROOT / muni.slug / f"candidates-{election}.json"
+
+
+def load_candidates(muni: Municipality) -> dict[str, dict[str, list[dict]]]:
+    """{election: {name: [candidacy, …]}} from `candidates-<election>.json`, `{}` per missing
+    file (run `roster` to build them)."""
+    out: dict[str, dict[str, list[dict]]] = {}
+    for term in muni.terms:
+        path = candidates_path(muni, term.election)
+        out[term.election] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return out
+
+
 def load_term_maps(muni: Municipality) -> dict[str, dict[str, str]]:
     """Raw name->party maps per election id (no overrides, no fallback)."""
     maps: dict[str, dict[str, str]] = {}
@@ -131,8 +145,10 @@ def crawl_roster(muni: Municipality, fetcher: Fetcher) -> dict[str, dict[str, st
         raise ValueError(f"{muni.slug}: set terms[] in the config")
     built: dict[str, dict[str, str]] = {}
     for term in muni.terms:
-        roster = build_roster(fetcher, term.election, muni.area_code(term.election))
+        code = muni.area_code(term.election)
+        roster = build_roster(fetcher, term.election, code)
         _write_json(roster_path(muni, term.election), roster)
+        _write_json(candidates_path(muni, term.election), build_candidates(fetcher, term.election, code))
         built[term.election] = roster
     return built
 

@@ -35,6 +35,7 @@ BASE_URL = "https://tulospalvelu.vaalit.fi"
 _COL_REGION = 1        # vaalipiiri; in AV files, the hyvinvointialue code
 _COL_MUNICIPALITY = 2
 _COL_PARTY_FI = 11
+_COL_NUMBER = 14       # ehdokasnumero, zero-padded ("0069")
 _COL_FIRST_NAME = 17
 _COL_LAST_NAME = 18
 
@@ -57,18 +58,21 @@ def is_county_election(election_id: str) -> bool:
     raise ValueError(f"unsupported election {election_id!r}: expected KV-<year> or AV-<year>")
 
 
-def build_roster(fetcher: Fetcher, election_id: str, area_code: str) -> dict[str, str]:
-    """Return {"Sukunimi Etunimi": party_code} for one municipality or county.
+def candidate_id(election_id: str, area_code: str, number: int) -> str:
+    """The person-level join key `an external dataset` uses for one candidacy:
+    `kunta-2025:257:2`, `alue-2022:03:100`. Area code as the file writes it (3 digits for a
+    municipality, 2 for a county), candidate number unpadded."""
+    kind = "alue" if is_county_election(election_id) else "kunta"
+    year = election_id.split("-", 1)[1]
+    return f"{kind}-{year}:{str(area_code).strip()}:{int(number)}"
 
-    `area_code` is the municipality code for a KV election and the hyvinvointialue code for
-    an AV election. Party code is the lowercased vaalit.fi abbreviation (vihr, kok, ps, rkp,
-    sdp, kesk, vas, kd, prok, ...), which matches the roll-call roster key format
-    ("Lastname Firstname").
-    """
+
+def _candidate_rows(fetcher: Fetcher, election_id: str, area_code: str):
+    """`("Sukunimi Etunimi", party, number)` per row for one municipality or county; rows
+    repeat once per voting district."""
     column = _COL_REGION if is_county_election(election_id) else _COL_MUNICIPALITY
     data = fetcher.get_bytes(candidate_zip_url(election_id))
     code = str(area_code).strip()
-    roster: dict[str, str] = {}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         member = archive.namelist()[0]
         with archive.open(member) as handle:
@@ -81,15 +85,46 @@ def build_roster(fetcher: Fetcher, election_id: str, area_code: str) -> dict[str
                 last = cols[_COL_LAST_NAME].strip()
                 first = cols[_COL_FIRST_NAME].strip()
                 party = cols[_COL_PARTY_FI].strip().lower()
+                number = cols[_COL_NUMBER].strip()
                 if last and first and party:
-                    key = f"{last} {first}"
-                    # Same-name candidates in different parties would silently misattribute;
-                    # warn so it can be disambiguated via roster_overrides instead.
-                    if key in roster and roster[key] != party:
-                        print(
-                            f"  WARNING roster collision: {key!r} is both "
-                            f"{roster[key]!r} and {party!r}",
-                            file=sys.stderr,
-                        )
-                    roster[key] = party
+                    yield f"{last} {first}", party, int(number) if number.isdigit() else None
+
+
+def build_roster(fetcher: Fetcher, election_id: str, area_code: str) -> dict[str, str]:
+    """Return {"Sukunimi Etunimi": party_code} for one municipality or county.
+
+    `area_code` is the municipality code for a KV election and the hyvinvointialue code for
+    an AV election. Party code is the lowercased vaalit.fi abbreviation (vihr, kok, ps, rkp,
+    sdp, kesk, vas, kd, prok, ...), which matches the roll-call roster key format
+    ("Lastname Firstname").
+    """
+    roster: dict[str, str] = {}
+    for key, party, _ in _candidate_rows(fetcher, election_id, area_code):
+        # Same-name candidates in different parties would silently misattribute;
+        # warn so it can be disambiguated via roster_overrides instead.
+        if key in roster and roster[key] != party:
+            print(
+                f"  WARNING roster collision: {key!r} is both "
+                f"{roster[key]!r} and {party!r}",
+                file=sys.stderr,
+            )
+        roster[key] = party
     return dict(sorted(roster.items()))
+
+
+def build_candidates(fetcher: Fetcher, election_id: str, area_code: str) -> dict[str, list[dict]]:
+    """Return {"Sukunimi Etunimi": [{"party", "number", "id"}, …]} for one municipality or
+    county: the roster plus each candidacy's number and `an external dataset` id.
+
+    A list, because two candidates can share a name; a consumer must treat more than one
+    entry as ambiguous rather than pick one.
+    """
+    out: dict[str, dict[int | None, dict]] = {}
+    for key, party, number in _candidate_rows(fetcher, election_id, area_code):
+        entry = {
+            "party": party,
+            "number": number,
+            "id": candidate_id(election_id, area_code, number) if number is not None else None,
+        }
+        out.setdefault(key, {})[number] = entry
+    return {k: [v[n] for n in sorted(v, key=lambda n: (n is None, n))] for k, v in sorted(out.items())}
