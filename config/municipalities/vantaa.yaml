@@ -1,0 +1,28 @@
+slug: vantaa
+name: Vantaan kaupunki
+
+# Vantaa publishes on KTweb (Triplan), not Dynasty: `engine: ktweb` selects
+# `kuntapaatokset/ktweb.py`, which builds its URLs from `host`. Body ids are KTweb `kirjaamo`
+# ids (`bodies` lists them: 55038 Kaupunginvaltuusto, 55015 Kaupunginhallitus).
+engine: ktweb
+host: paatokset.vantaa.fi
+
+# Municipality code is stable across elections (Vantaa = 092).
+municipality_code: "092"
+
+# Council terms, newest first; see kirkkonummi.yaml for how a meeting is attributed to a term.
+# Term starts are national: 2025 council sat 2025-06-01; 2021 council sat 2021-08-01 (election
+# postponed to June 2021 due to COVID). Meetings before the earliest term get no party attribution.
+terms:
+  - election: KV-2025
+    start: "2025-06-01"
+  - election: KV-2021
+    start: "2021-08-01"
+
+# Manual name->party corrections applied on top of the election-derived roster (they win).
+# Vantaa's Äänestysraportti PDFs name voters "Etunimi Sukunimi", sometimes with a middle or
+# call name ("Sirpa Siru Kauppinen", "Gashaw Kaisa Bibani"); `Roster.party` tries the
+# three-token forms before giving up. Add entries here when `roster` reports unmatched names.
+# The report also prints each voter's party (`votes[].recorded_parties`), which is the
+# record's own statement and the first thing to check an override against.
+roster_overrides: {}
