@@ -38,8 +38,11 @@ import subprocess
 # "Äänestysraportti § 84", "Äänestyslista § 85 Saarentaus", "Äänestys § 74 Jama",
 # "Kaupunginhallitus 25.11.2024 äänestyslista § 299". The word boundary after "Äänestys"
 # keeps out "Äänestysalueet 2027" and "Äänestystiedot …", which are not roll calls.
+# Vantaa puts the section first: "§ 6 äänestykset", "§ 15 äänestysraportti".
 VOTE_ATTACHMENT_RE = re.compile(
-    r"^Äänestys(?:lista|listat|raportti|tulosraportti)?\b|äänestyslista", re.I
+    r"^Äänestys(?:lista|listat|raportti|tulosraportti)?\b"
+    r"|äänestys(?:lista|listat|raportti|tulosraportti)\b|\bäänestykset\b",
+    re.I,
 )
 
 # One per vote, always present; the block anchor. "Äänestys:" / "1. Äänestys:" is printed only
@@ -133,10 +136,12 @@ _REPORT_HEADER_RE = re.compile(
     r"Vote name:[ \t]*JAA\s*=\s*(?P<a>[^\n]*?)\s+EI\s*=\s*(?P<b>[^\n]*?)\s*$", re.M
 )
 _REPORT_SECTION_RE = re.compile(r"Agenda name:[^\n]*?§\s*(\d+)")
+_REPORT_TOTALS_START = "Total Voting Results"
+_REPORT_GROUPS_START = "Group Voting Results"
 _REPORT_TOTAL_RE = {
-    "jaa": re.compile(r"^\s*JAA\s+(\d+)\s+[\d,]+\s*%", re.M),
-    "ei": re.compile(r"^\s*EI\s+(\d+)\s+[\d,]+\s*%", re.M),
-    "tyhja": re.compile(r"^\s*Tyhjää\s+(\d+)\s+[\d,]+\s*%", re.M),
+    "jaa": re.compile(r"^\s*JAA\s+(\d+)\b", re.M),
+    "ei": re.compile(r"^\s*EI\s+(\d+)\b", re.M),
+    "tyhja": re.compile(r"^\s*Tyhjää\s+(\d+)\b", re.M),
 }
 _REPORT_VOTERS_START = "Individual Voting Results"
 _REPORT_OUTCOME_RE = re.compile(r"^\s*(JAA|EI|Tyhjää)\s*$")
@@ -165,7 +170,15 @@ def _parse_vote_report(text: str) -> list[dict]:
         vote: dict = {"jaa": [], "ei": [], "tyhja": [], "source": "aanestyslista"}
         recorded: dict[str, str] = {}
         voters_at = block.find(_REPORT_VOTERS_START)
-        head = block[:voters_at] if voters_at != -1 else block
+        # The item-wide totals sit between "Total Voting Results" and the per-party block,
+        # with or without a percentage column; the per-party lines look the same otherwise.
+        totals_at = block.find(_REPORT_TOTALS_START)
+        groups_at = block.find(_REPORT_GROUPS_START)
+        head = block[
+            totals_at if totals_at != -1 else 0 : groups_at if groups_at != -1 else (
+                voters_at if voters_at != -1 else len(block)
+            )
+        ]
         if voters_at != -1:
             current: str | None = None
             for line in block[voters_at + len(_REPORT_VOTERS_START):].splitlines():
@@ -178,6 +191,10 @@ def _parse_vote_report(text: str) -> list[dict]:
                     name = re.sub(r"\s+", " ", v.group("name"))
                     vote[current].append(name)
                     recorded[name] = v.group("party")
+                elif line.strip():
+                    # Any other heading ("Not Voted", an absentee list) closes the outcome:
+                    # the names under it did not vote and must not be read as if they had.
+                    current = None
         totals = {}
         for key, rx in _REPORT_TOTAL_RE.items():
             t = rx.search(head)

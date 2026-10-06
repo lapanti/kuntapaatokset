@@ -254,6 +254,9 @@ Faysal Abdi                 sdp
 
 EI
 Mika Kasonen                kok
+
+Not Voted
+Tanja Aidanjuuri            ps
 """
 
 
@@ -277,11 +280,16 @@ class VantaaReportTest(unittest.TestCase):
         self.assertIn("äänestysraportti", d["evidence"])
         # The second block never inherits the first block's voters, and 1-1 has no winner.
         self.assertEqual(second["jaa"], ["Faysal Abdi"])
-        self.assertEqual(second["ei"], ["Mika Kasonen"])
+        self.assertEqual(second["ei"], ["Mika Kasonen"])  # "Not Voted" closes the EI list
         self.assertEqual(second["tyhja"], [])
+        self.assertNotIn("Tanja Aidanjuuri", second["recorded_parties"])
         self.assertEqual(second["direction"]["jaa_kind"], "pohjaehdotus")
         self.assertIsNone(second["direction"]["winner"])
 
     def test_report_title_is_a_vote_attachment(self):
         self.assertTrue(is_vote_attachment("Äänestysraportti kv 17.11.2025 § 9"))
         self.assertTrue(is_vote_attachment("Äänestysraportti KH 4.11.2025 § 6 Kasonen"))
+        self.assertTrue(is_vote_attachment("§ 6 äänestykset"))
+        self.assertTrue(is_vote_attachment("§ 15 äänestysraportti"))
+        self.assertFalse(is_vote_attachment("Äänestysalueet 2027"))
+        self.assertFalse(is_vote_attachment("Talousohjelman hyväksyminen pöytäkirjalausumat"))
