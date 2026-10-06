@@ -195,6 +195,7 @@ def apply_item(
     roster: Roster,
     *,
     attachment_bytes: Callable[[str], bytes | None] | None = None,
+    meeting_date: str | None = None,
 ) -> dict:
     """Fill one agenda item from its parsed document (`parse.parse_item` or `ktweb.parse_item`).
 
@@ -238,7 +239,7 @@ def apply_item(
     text_votes = parsed["votes"]
     item["votes"] = text_votes
     if attachment_bytes is not None and (not text_votes or parsed.get("prefer_attachment_votes")):
-        votes, unavailable = _votes_from_attachments(item, attachment_bytes)
+        votes, unavailable = _votes_from_attachments(item, attachment_bytes, meeting_date)
         if unavailable and not votes and all(v.get("source") == "aanestyslista" for v in previous):
             # Reparse without the PDF in cache: keep what an earlier crawl read from it rather
             # than erase a recorded roll call. The miss has already been reported.
@@ -318,8 +319,16 @@ def _carry_text_rationale(
             direction["rationale_source"] = "kasittely"
 
 
+_TITLE_DATE_RE = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
+
+
+def _title_date(title: str) -> str | None:
+    m = _TITLE_DATE_RE.search(title or "")
+    return f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}" if m else None
+
+
 def _votes_from_attachments(
-    item: dict, attachment_bytes: Callable[[str], bytes | None]
+    item: dict, attachment_bytes: Callable[[str], bytes | None], meeting_date: str | None
 ) -> tuple[list[dict], bool]:
     """Roll calls from the item's äänestyslista PDF attachments, in attachment order.
 
@@ -328,11 +337,19 @@ def _votes_from_attachments(
     votes and whether any attachment was unavailable (not cached, HTTP error, unreadable
     PDF). An unavailable one is reported and skipped, never guessed around, and it must not
     abort the crawl of the body: the meeting file is still written and the crawl moves on.
+
+    A report titled with another meeting's date is an earlier stage's roll call that travels
+    with the item (Vantaa attaches the hallitus reports to the valtuusto item; Espoo attaches
+    the previous week's list to an item that was tabled). It is this meeting's attachment but
+    not this meeting's vote, so it is skipped — the earlier meeting's own record holds it.
     """
     votes: list[dict] = []
     unavailable = False
     for a in item["attachments"]:
         if not is_vote_attachment(a["title"]):
+            continue
+        titled = _title_date(a["title"])
+        if titled and meeting_date and titled != meeting_date:
             continue
         try:
             data = attachment_bytes(a["url"])
@@ -379,6 +396,7 @@ def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict
             item_url,
             roster,
             attachment_bytes=fetcher.get_bytes,
+            meeting_date=meeting.get("date"),
         )
 
     body_slug = _slug(meeting.get("body") or "unknown")
@@ -494,6 +512,7 @@ def reparse(
                 item_url,
                 roster,
                 attachment_bytes=cached_bytes,
+                meeting_date=meeting.get("date"),
             )
             stats["items"] += 1
         stats["meetings"] += 1
