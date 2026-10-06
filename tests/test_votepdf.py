@@ -140,6 +140,18 @@ class VotePdfTest(unittest.TestCase):
         self.assertEqual((d["jaa_label"], d["ei_label"]), ("Pohja", "Nevanlinna"))
         self.assertEqual(d["jaa_kind"], "pohjaehdotus")
 
+    def test_mixed_header_forms(self):
+        for header, labels in (
+            ("Jaa esittelijä/ Partanen Ei / Tyhjä", ("esittelijä", "Partanen")),
+            ("Jaa Esittelijä / Partanen 2. Ei / Tyhjä", ("Esittelijä", "Partanen 2")),
+            ("Jaa pöydälle / vastaan Ei / Tyhjä", ("pöydälle", "vastaan")),
+            ("KH Jaa / Kajava EI / Tyhjä", ("KH", "Kajava")),
+        ):
+            text = SINGLE_LABEL_BEFORE.replace("Palautus Jaa / käsittely jatkuu Ei / Tyhjä", header)
+            (vote,) = parse_vote_pdf(text)
+            d = vote["direction"]
+            self.assertEqual((d["jaa_label"], d["ei_label"]), labels, header)
+
     def test_two_votes_in_one_report(self):
         first, second = parse_vote_pdf(MULTI)
         self.assertEqual(first["totals"], {"jaa": 1, "ei": 1, "tyhja": 0})

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Callable
+
+import requests
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -168,7 +171,6 @@ def apply_item(
     item["url"] = item_url
     item["decision"] = parsed["decision"]
     item["sections"] = parsed["sections"]
-    item["votes"] = parsed["votes"]
     item["lang"] = parsed["lang"]
     item["text_encoding"] = parsed["text_encoding"]
     # Surfaced rather than hidden: with more than one Päätös label, taking the last could pick
@@ -188,8 +190,15 @@ def apply_item(
         }
         for a in parsed["attachments"]
     ]
+    previous = item.get("votes") or []
+    item["votes"] = parsed["votes"]
     if not item["votes"] and attachment_bytes is not None:
-        item["votes"] = _votes_from_attachments(item, attachment_bytes)
+        votes, unavailable = _votes_from_attachments(item, attachment_bytes)
+        if unavailable and not votes and all(v.get("source") == "aanestyslista" for v in previous):
+            # Reparse without the PDF in cache: keep what an earlier crawl read from it rather
+            # than erase a recorded roll call. The miss has already been reported.
+            votes = previous
+        item["votes"] = votes
     item["proposals"] = _attribute_proposals(parsed["proposals"], roster)
     if re.search(r"aloit", item.get("title") or "", re.I):
         initiative = parse_initiative(parsed["text"], item["title"])
@@ -233,26 +242,35 @@ def apply_item(
 
 def _votes_from_attachments(
     item: dict, attachment_bytes: Callable[[str], bytes | None]
-) -> list[dict]:
+) -> tuple[list[dict], bool]:
     """Roll calls from the item's äänestyslista PDF attachments, in attachment order.
 
     Each vote carries the `attachment` URL it was read from, so the permalink a reader needs
-    to verify the names is the PDF itself, not the item page that lacks them. An attachment
-    that is unavailable (reparse without the PDF cached) is reported and skipped, never
-    guessed around.
+    to verify the names is the PDF itself, not the item page that lacks them. Returns the
+    votes and whether any attachment was unavailable (not cached, HTTP error, unreadable
+    PDF). An unavailable one is reported and skipped, never guessed around, and it must not
+    abort the crawl of the body: the meeting file is still written and the crawl moves on.
     """
     votes: list[dict] = []
+    unavailable = False
     for a in item["attachments"]:
         if not is_vote_attachment(a["title"]):
             continue
-        data = attachment_bytes(a["url"])
-        if data is None:
-            print(
-                f"  WARNING {item['id']}: äänestyslista not cached, votes skipped: {a['url']}",
-                file=sys.stderr,
-            )
+        try:
+            data = attachment_bytes(a["url"])
+            problem = None if data is not None else "not cached"
+        except (requests.RequestException, OSError) as exc:
+            data, problem = None, f"fetch failed: {exc}"
+        if data is not None:
+            try:
+                text = pdf_text(data)
+            except (subprocess.CalledProcessError, OSError) as exc:
+                problem = f"pdftotext failed: {exc}"
+        if problem:
+            unavailable = True
+            print(f"  WARNING {item['id']}: äänestyslista {problem}, votes skipped: {a['url']}", file=sys.stderr)
             continue
-        parsed = parse_vote_pdf(pdf_text(data))
+        parsed = parse_vote_pdf(text)
         if not parsed:
             # A scanned report has no text layer; pdftotext returns nothing to read. The roll
             # call then stays unrecorded here — the permalink is still in `attachments`.
@@ -263,7 +281,7 @@ def _votes_from_attachments(
         for vote in parsed:
             vote["attachment"] = a["url"]
             votes.append(vote)
-    return votes
+    return votes, unavailable
 
 
 def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
@@ -361,13 +379,17 @@ def reparse(
             dated.append((date, str(path)))
         paths = [Path(p) for _, p in sorted(dated)[-limit:]]
 
-    stats = {"meetings": 0, "items": 0, "misses": 0, "written": 0, "unchanged": 0}
+    stats = {"meetings": 0, "items": 0, "misses": 0, "pdf_misses": 0, "written": 0, "unchanged": 0}
     missing: list[str] = []
 
     def cached_bytes(url: str) -> bytes | None:
-        # Same cache key `Fetcher.get_bytes` writes; None on a miss, which the caller reports.
+        # Same cache key `Fetcher.get_bytes` writes; None on a miss, which the caller reports
+        # and `apply_item` answers by keeping the votes an earlier crawl read from the PDF.
         path = cache_path(cache_dir, url).with_suffix(".bin")
-        return path.read_bytes() if path.exists() else None
+        if not path.exists():
+            stats["pdf_misses"] += 1
+            return None
+        return path.read_bytes()
 
     for path in paths:
         meeting = json.loads(path.read_text(encoding="utf-8"))

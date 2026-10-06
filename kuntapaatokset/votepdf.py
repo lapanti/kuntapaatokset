@@ -46,23 +46,32 @@ VOTE_ATTACHMENT_RE = re.compile(
 # by some reports, so it cannot be the anchor.
 _ANCHOR = "Annettuja ääniä yhteensä"
 _SECTION_RE = re.compile(r"§\s*(\d+)")
-# The order header comes in two spellings, each on one line, optionally prefixed "1. Äänestys:":
-#   "Jaa: Kh / Ei: Saarentaus 6.1/ Tyhjä"      (label after the outcome; colon optional:
-#                                                "Jaa Pohja / Ei Nevanlinna / Tyhjä")
-#   "Kajava Jaa / vastaan Ei / Tyhjä"           (label before the outcome)
+# The order header is one line, "/"-separated, optionally prefixed "1. Äänestys:". The outcome
+# word sits before or after its label, with or without a colon, in either case, and the two
+# sides need not use the same form:
+#   "Jaa: Kh / Ei: Saarentaus 6.1/ Tyhjä"       "Jaa Pohja / Ei Nevanlinna / Tyhjä"
+#   "Kajava Jaa / vastaan Ei / Tyhjä"            "JAA: Palautus / EI: Jatkuu / Tyhjää"
+#   "Jaa esittelijä/ Partanen Ei / Tyhjä"        "Jaa Esittelijä / Partanen 2. Ei / Tyhjä"
+# So the line is located by shape (a Jaa part and an Ei part joined by "/") and each part is
+# read by stripping its outcome word. A voter line never contains "/", a totals line never
+# contains both words, so neither can pass as a header.
 # `\f`: a page break lands as a form feed at the start of the line that opens the next vote.
-_HEADER_PREFIX = r"^[ \t\f]*(?:\d+\.\s*)?(?:Äänestys:\s*)?"
-# Case-insensitive: older reports write "JAA: Palautus / EI: Jatkuu / Tyhjää".
-_HEADER_RES = (
-    re.compile(
-        _HEADER_PREFIX + r"Jaa:?\s+(?P<jaa>.*?)\s*/\s*Ei:?\s+(?P<ei>.*?)\s*(?:/\s*Tyhjä.*)?$",
-        re.M | re.I,
-    ),
-    re.compile(
-        _HEADER_PREFIX + r"(?P<jaa>\S.*?)\s+Jaa\s*/\s*(?P<ei>\S.*?)\s+Ei\s*(?:/\s*Tyhjä.*)?$",
-        re.M | re.I,
-    ),
+_HEADER_LINE_RE = re.compile(
+    r"^[ \t\f]*(?:\d+\.\s*)?(?:Äänestys:\s*)?(?P<line>[^/\n]*\bJaa:?\b[^/\n]*/[^\n]*\bEi:?\b[^\n]*)$",
+    re.M | re.I,
 )
+_JAA_WORD = re.compile(r"^Jaa:?\s*|\s*Jaa:?$", re.I)
+_EI_WORD = re.compile(r"^Ei:?\s*|\s*Ei:?$", re.I)
+
+
+def _header_labels(line: str) -> tuple[str, str] | None:
+    """`(jaa_label, ei_label)` from a header line, or None if it does not have both sides."""
+    parts = [p.strip() for p in line.split("/")]
+    jaa = next((p for p in parts if _JAA_WORD.search(p)), None)
+    ei = next((p for p in parts if p is not jaa and _EI_WORD.search(p)), None)
+    if jaa is None or ei is None:
+        return None
+    return (_JAA_WORD.sub("", jaa).strip(" ,:."), _EI_WORD.sub("", ei).strip(" ,:."))
 _TOTAL_RE = {
     "jaa": re.compile(r"^\s*Jaa\s+(\d+)\s*$", re.M),
     "ei": re.compile(r"^\s*Ei\s+(\d+)\s*$", re.M),
@@ -123,8 +132,10 @@ def parse_vote_pdf(text: str) -> list[dict]:
     voter_starts: list[int] = []
     floor = 0
     for anchor in anchors:
-        found = [m for rx in _HEADER_RES for m in rx.finditer(text, floor, anchor)]
-        headers.append(max(found, key=lambda m: m.start()) if found else None)
+        found = [
+            m for m in _HEADER_LINE_RE.finditer(text, floor, anchor) if _header_labels(m.group("line"))
+        ]
+        headers.append(found[-1] if found else None)
         vs = text.find(_VOTERS_START, anchor)
         vs = vs if vs != -1 else anchor
         voter_starts.append(vs)
@@ -159,8 +170,7 @@ def parse_vote_pdf(text: str) -> list[dict]:
             vote["section"] = section_label
 
         if h:
-            jaa_label = h.group("jaa").strip(" ,:.")
-            ei_label = h.group("ei").strip(" ,:.")
+            jaa_label, ei_label = _header_labels(h.group("line"))
             jaa_kind = _side_kind(jaa_label)
             ei_kind = _side_kind(ei_label)
             procedural = bool({"jatkokasittely", "evastys"} & {jaa_kind, ei_kind})
