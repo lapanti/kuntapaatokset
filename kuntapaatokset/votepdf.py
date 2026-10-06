@@ -146,6 +146,13 @@ _REPORT_TOTAL_RE = {
 _REPORT_VOTERS_START = "Individual Voting Results"
 _REPORT_OUTCOME_RE = re.compile(r"^\s*(JAA|EI|Tyhjää)\s*$")
 _REPORT_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<party>\S+)\s*$")
+# A voter printed without a party column (a sitoutumaton, or a name so long the layout left
+# one space): two or more capitalised words and nothing else.
+_REPORT_LONE_NAME_RE = re.compile(r"^\s*(?P<name>[A-ZÅÄÖ][\wåäö'-]*(?:\s+[\wåäö'-]+)+)\s*$")
+# Headings that end an outcome's list: the names under them did not vote.
+_REPORT_CLOSER_RE = re.compile(
+    r"^\s*(?:Not Voted|Ei äänestänyt|Ei äänestäneet|Poissa|Absent)\b", re.I
+)
 _REPORT_OUTCOME_KEY = {"JAA": "jaa", "EI": "ei", "Tyhjää": "tyhja"}
 
 
@@ -186,15 +193,24 @@ def _parse_vote_report(text: str) -> list[dict]:
                 if o:
                     current = _REPORT_OUTCOME_KEY[o.group(1)]
                     continue
+                if _REPORT_CLOSER_RE.match(line):
+                    # The names under "Not Voted" did not vote; stop reading until the next
+                    # outcome heading.
+                    current = None
+                    continue
+                if not current:
+                    continue
                 v = _REPORT_VOTER_RE.match(line)
-                if v and current:
+                if v:
                     name = re.sub(r"\s+", " ", v.group("name"))
                     vote[current].append(name)
                     recorded[name] = v.group("party")
-                elif line.strip():
-                    # Any other heading ("Not Voted", an absentee list) closes the outcome:
-                    # the names under it did not vote and must not be read as if they had.
-                    current = None
+                    continue
+                lone = _REPORT_LONE_NAME_RE.match(line)
+                if lone:
+                    # No party column: the vote is still the record's; the party is unknown
+                    # here and left to the roster.
+                    vote[current].append(re.sub(r"\s+", " ", lone.group("name")))
         totals = {}
         for key, rx in _REPORT_TOTAL_RE.items():
             t = rx.search(head)
