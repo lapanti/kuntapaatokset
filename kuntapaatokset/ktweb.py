@@ -131,12 +131,13 @@ def _iso_date(fi: str) -> str:
 
 
 def _dedupe_body(name: str) -> str:
-    """"Kaupunginvaltuusto Kaupunginvaltuusto" → "Kaupunginvaltuusto"; the caption prints
-    Toimielin and Kokous back to back, and for the regular meetings they are the same words.
-    "Kaupunginvaltuusto Kaupunginvaltuusto TS" keeps its suffix: the meeting name differs."""
+    """"Kaupunginvaltuusto Kaupunginvaltuusto" → "Kaupunginvaltuusto": the caption prints
+    Toimielin and Kokous back to back, and the meeting is normally named after its body.
+    "Kaupunginvaltuusto Kaupunginvaltuusto TS" (the budget session) is the same body with a
+    suffixed meeting name, so the body is the repeated prefix and the suffix is dropped."""
     words = name.split()
-    for n in range(1, len(words) // 2 + 1):
-        if words[:n] == words[n : 2 * n] and len(words) == 2 * n:
+    for n in range(len(words) // 2, 0, -1):
+        if words[:n] == words[n : 2 * n]:
             return " ".join(words[:n])
     return name
 
