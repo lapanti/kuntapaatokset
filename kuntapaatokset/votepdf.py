@@ -89,8 +89,11 @@ _TOTAL_SHAPES = (
     r"^[ \t\f]*{w}[ \t]+\((?P<label>[^()\n]*)\)[ \t]+(?P<n>\d+)[ \t]*$",
     r"^[ \t\f]*{w}[ \t]+\((?P<label>[^()\n]*?)[ \t]+(?P<n>\d+)[ \t]*\n[ \t]*(?P<wrap>[^()\n]*)\)[ \t]*$",
     r"^[ \t\f]*{w}[ \t]+(?P<n>\d+)[ \t]*$",
-    r"^[ \t\f]*{w}[ \t]+(?!äänestänyt\b)(?P<label>[^\d\s(][^\n]*?)[ \t]{{2,}}(?P<n>\d+)[ \t]*$",
+    r"^[ \t\f]*{w}[ \t]+(?!äänest|läsnä|poissa)(?P<label>[^\d\s(][^\n]*?)[ \t]{{2,}}(?P<n>\d+)[ \t]*$",
 )
+# The bare-label shape (last) can mistake another count line for a total, so it is tried only
+# when none of the parenthesised or unlabelled shapes is found.
+_FREE_LABEL_SHAPE = len(_TOTAL_SHAPES) - 1
 _TOTAL_RE = {
     key: [re.compile(shape.format(w=word), re.M) for shape in _TOTAL_SHAPES]
     for key, word in (("jaa", "Jaa"), ("ei", "Ei"), ("tyhja", "Tyhjä"))
@@ -100,7 +103,10 @@ _TOTAL_RE = {
 def _find_total(head: str, key: str) -> tuple[int, str | None, str, int] | None:
     """`(count, label or None, the line(s) as printed without the count, position)` for one
     option."""
-    found = [m for rx in _TOTAL_RE[key] if (m := rx.search(head))]
+    shapes = _TOTAL_RE[key]
+    found = [m for rx in shapes[:_FREE_LABEL_SHAPE] if (m := rx.search(head))]
+    if not found:
+        found = [m for rx in shapes[_FREE_LABEL_SHAPE:] if (m := rx.search(head))]
     if not found:
         return None
     m = min(found, key=lambda m: m.start())
