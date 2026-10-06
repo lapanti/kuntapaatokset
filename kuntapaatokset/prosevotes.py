@@ -63,7 +63,8 @@ _ROLE_RE = re.compile(
 # toivomuksen hyväksymistä tuli äänestää "JAA"" — the negation is kept in the label, because
 # dropping it inverts what JAA meant. Quotes vary (”JAA”, "JAA", an unclosed ”EI.).
 _ORDER_RE = re.compile(
-    r"[Nn]iiden,?\s+jotka\s+(?P<neg>eivät\s+)?kannat\w*\s+(?P<label>.{3,220}?)\s*,?\s*"
+    # "…kannattivat, että jäsen Wickströmin ehdotus lisätään päätökseen, tuli äänestää…"
+    r"[Nn]iiden,?\s+jotka\s+(?P<neg>eivät\s+)?kannat\w*,?\s+(?P<label>.{3,220}?)\s*,?\s*"
     r"tuli\s+äänestää\s*[\"”“]?\s*(?P<side>JAA|EI)\b[\"”“]?",
     re.S,
 )
