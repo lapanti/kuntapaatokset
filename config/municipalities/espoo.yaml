@@ -1,0 +1,20 @@
+slug: espoo
+subdomain: espoo
+name: Espoon kaupunki
+
+# Municipality code is stable across elections (Espoo = 049).
+municipality_code: "049"
+
+# Council terms, newest first; see kirkkonummi.yaml for how a meeting is attributed to a term.
+# Term starts are national: 2025 council sat 2025-06-01; 2021 council sat 2021-08-01 (election
+# postponed to June 2021 due to COVID). Meetings before the earliest term get no party attribution.
+terms:
+  - election: KV-2025
+    start: "2025-06-01"
+  - election: KV-2021
+    start: "2021-08-01"
+
+# Manual name->party corrections applied on top of the election-derived roster (they win).
+# Roll-call minutes name voters as "Sukunimi Etunimi". Add entries here when `analyze` reports
+# unmatched names.
+roster_overrides: {}
