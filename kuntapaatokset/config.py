@@ -11,6 +11,10 @@ Rosters are per council term: each Finnish municipal election produces a new cou
 councillor can switch parties between terms, so a vote must be attributed with the roster of
 *its* term. `terms` lists each election and the first day its council sat; a meeting's term
 is the latest one whose start is on/before the meeting date.
+
+A wellbeing-services county (hyvinvointialue) is configured the same way: its terms are AV
+(aluevaalit) elections and its candidates are selected by `hva_code` instead of
+`municipality_code`.
 """
 
 from __future__ import annotations
@@ -19,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+from .elections import is_county_election
 
 CONFIG_ROOT = Path(__file__).resolve().parent.parent / "config" / "municipalities"
 
@@ -36,7 +42,8 @@ class Municipality:
     engine: str = "oncloudos"     # which crawler front-end owns URL building and parsing
     host: str = ""                # ktweb: the portal's hostname, e.g. `paatokset.vantaa.fi`
     name: str = ""
-    municipality_code: str = ""   # stable across elections (Kirkkonummi = 257)
+    municipality_code: str = ""   # stable across elections (Kirkkonummi = 257); KV terms
+    hva_code: str = ""            # hyvinvointialue code (Länsi-Uusimaa = 03); AV terms
     terms: list[Term] = field(default_factory=list)   # sorted by start, newest first
     # Manual name->party corrections that win over the election-derived roster (naming
     # variants, or a documented mid-term switch). Applied to every term.
@@ -53,6 +60,10 @@ class Municipality:
         # oncloudos expects raw `&`-joined params; ids like `20262253-5` are safe unencoded.
         query = "&".join(f"{k}={v}" for k, v in params.items())
         return f"{self.base_url}?{query}"
+
+    def area_code(self, election: str) -> str:
+        """The code that selects this body's candidates in `election`'s candidate file."""
+        return self.hva_code if is_county_election(election) else self.municipality_code
 
     def term_for_date(self, date: str | None) -> Term | None:
         """The council term covering `date`, or None if the date predates every known term."""
@@ -80,6 +91,11 @@ def load(slug_or_path: str) -> Municipality:
         raise ValueError(f"{path}: a ktweb municipality needs `host`")
     if engine not in ("oncloudos", "ktweb"):
         raise ValueError(f"{path}: unknown engine {engine!r} (oncloudos or ktweb)")
+    for term in terms:
+        county = is_county_election(term.election)
+        key = "hva_code" if county else "municipality_code"
+        if not data.get(key):
+            raise ValueError(f"{path}: term {term.election} needs `{key}`")
     return Municipality(
         slug=data.get("slug", path.stem),
         subdomain=data.get("subdomain", ""),
@@ -87,6 +103,7 @@ def load(slug_or_path: str) -> Municipality:
         host=data.get("host", ""),
         name=data.get("name", ""),
         municipality_code=str(data.get("municipality_code", "")),
+        hva_code=str(data.get("hva_code", "")),
         terms=terms,
         roster_overrides=data.get("roster_overrides") or {},
     )

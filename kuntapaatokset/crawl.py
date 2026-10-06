@@ -121,11 +121,11 @@ def crawl_bodies(muni: Municipality, fetcher: Fetcher) -> list[dict]:
 
 def crawl_roster(muni: Municipality, fetcher: Fetcher) -> dict[str, dict[str, str]]:
     """Build one roster per term: `data/<muni>/roster-<election>.json` from election data."""
-    if not muni.municipality_code or not muni.terms:
-        raise ValueError(f"{muni.slug}: set municipality_code and terms[] in the config")
+    if not muni.terms:
+        raise ValueError(f"{muni.slug}: set terms[] in the config")
     built: dict[str, dict[str, str]] = {}
     for term in muni.terms:
-        roster = build_roster(fetcher, term.election, muni.municipality_code)
+        roster = build_roster(fetcher, term.election, muni.area_code(term.election))
         _write_json(roster_path(muni, term.election), roster)
         built[term.election] = roster
     return built

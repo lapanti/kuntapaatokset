@@ -52,7 +52,8 @@ tallies are attached to each meeting at crawl time using the rosters on disk.
 - **New council term**: add it to `config/municipalities/<slug>.yaml` under `terms` (newest first, with
   the date its council first sat), then `roster -m <slug>` before crawling that term's meetings.
 - **Add a municipality**: create `config/municipalities/<slug>.yaml` with `subdomain` (oncloudos) or
-  `engine: ktweb` + `host` (KTweb), `municipality_code`, and `terms`; then `roster` + `bodies`.
+  `engine: ktweb` + `host` (KTweb), `municipality_code` (or `hva_code` for a wellbeing-services
+  county, whose terms are `AV-<year>`), and `terms`; then `roster` + `bodies`.
   Espoo is the second one (`-m espoo`; Valtuusto id 1, Kaupunginhallitus id 182). Vantaa is the
   third and the first on KTweb (`-m vantaa`; Kaupunginvaltuusto id 55038, Kaupunginhallitus id
   55015). Another portal family needs a new engine module, see `README.md`.

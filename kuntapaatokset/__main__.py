@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "roster":
         built = crawl_roster(muni, fetcher)
         for election, roster in built.items():
-            print(f"  {election} (code {muni.municipality_code}): {len(roster)} candidates"
+            print(f"  {election} (code {muni.area_code(election)}): {len(roster)} candidates"
                   f" -> data/{muni.slug}/roster-{election}.json")
         matched, unmatched = roster_coverage(muni)
         total = matched + len(unmatched)

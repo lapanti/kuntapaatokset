@@ -231,6 +231,11 @@ downloads it, filters to the municipality's code, and writes a roster per term. 
 makes the tool cheap to reuse: **a new municipality needs only its `subdomain`,
 `municipality_code`, and the `terms` list** — no hand-typed roster.
 
+A wellbeing-services county (hyvinvointialue) works the same way with aluevaalit (`AV-2022`,
+`AV-2025`) terms and `hva_code` in place of `municipality_code`: the AV candidate file carries
+the county code in its vaalipiiri column (03 Länsi-Uusimaa, 04 Vantaa-Kerava), so the roster
+holds every candidate from all of the county's municipalities.
+
 Mapping every *candidate* (not just elected members) is deliberate: votes are cast by elected
 councillors and their deputies (varavaltuutetut), all of whom are candidates, so the candidate
 list covers every possible voter. On the current-term Kirkkonummi meetings this gives 100%
@@ -293,8 +298,8 @@ officer (not political) decisions: a separate stream with no party dimension.
 ## Adding a municipality
 
 Create `config/municipalities/<slug>.yaml` with the `subdomain` (oncloudos) or `engine: ktweb`
-plus `host` (KTweb), the `municipality_code`, and the `terms` list (each election + the date its
-council first sat), then:
+plus `host` (KTweb), the `municipality_code` (or `hva_code` for a county with AV terms), and the
+`terms` list (each election + the date its council first sat), then:
 
 ```bash
 python -m kuntapaatokset roster -m <slug>   # one roster per term, by code
