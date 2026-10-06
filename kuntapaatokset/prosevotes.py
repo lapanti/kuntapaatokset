@@ -98,8 +98,13 @@ def _parts(chunk: str) -> list[str]:
     """Role-stripped name parts, as written. "valtuutetut, Ampuja" leaves an empty role part,
     which is dropped; "Kajava Laitinen" (a missing comma) stays one part for the resolver."""
     out = []
-    for part in re.split(r",|\s+ja\s+|\s+sekä\s+", chunk):
-        part = re.sub(r"\s+", " ", part).strip(" .;:")
+    # A role word also starts a new part when the comma before it is missing:
+    # "… Pelkonen, Rehn-Kivi jäsenet Hukari, …".
+    # Not inside "1. varapuheenjohtaja", where the ordinal belongs to the role.
+    role_start = r"(?<!\d\.)\s+(?=(?:\d+\.\s*)?(?:vara)?(?:puheenjohtaja|jäsen|jäsenet|valtuutet\w*)\b)"
+    for part in re.split(rf",|\s+ja\s+|\s+sekä\s+|{role_start}", chunk):
+        # "Frantsi -Lankia": a stray space at a hyphen.
+        part = re.sub(r"\s*-\s*", "-", re.sub(r"\s+", " ", part)).strip(" .;:")
         while True:
             stripped = _ROLE_RE.sub("", part)
             if stripped == part:
