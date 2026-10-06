@@ -50,6 +50,9 @@ class Municipality:
     roster_overrides: dict[str, str] = field(default_factory=dict)
     # Misspelled surnames in surname-only roll calls -> the spelling the participant list uses.
     surname_aliases: dict[str, str] = field(default_factory=dict)
+    # A `roster_overrides` name -> its spelling in the candidate file, so `persons` can link the
+    # overridden voter to their candidacy (the override itself records only a party).
+    candidate_aliases: dict[str, str] = field(default_factory=dict)
 
     @property
     def base_url(self) -> str:
@@ -109,4 +112,5 @@ def load(slug_or_path: str) -> Municipality:
         terms=terms,
         roster_overrides=data.get("roster_overrides") or {},
         surname_aliases=data.get("surname_aliases") or {},
+        candidate_aliases=data.get("candidate_aliases") or {},
     )

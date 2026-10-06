@@ -98,8 +98,20 @@ def build_roster(fetcher: Fetcher, election_id: str, area_code: str) -> dict[str
     sdp, kesk, vas, kd, prok, ...), which matches the roll-call roster key format
     ("Lastname Firstname").
     """
+    return roster_from_rows(list(_candidate_rows(fetcher, election_id, area_code)))
+
+
+def build_roster_and_candidates(
+    fetcher: Fetcher, election_id: str, area_code: str
+) -> tuple[dict[str, str], dict[str, list[dict]]]:
+    """Both outputs from one read of the national candidate file."""
+    rows = list(_candidate_rows(fetcher, election_id, area_code))
+    return roster_from_rows(rows), candidates_from_rows(rows, election_id, area_code)
+
+
+def roster_from_rows(rows: list[tuple]) -> dict[str, str]:
     roster: dict[str, str] = {}
-    for key, party, _ in _candidate_rows(fetcher, election_id, area_code):
+    for key, party, _ in rows:
         # Same-name candidates in different parties would silently misattribute;
         # warn so it can be disambiguated via roster_overrides instead.
         if key in roster and roster[key] != party:
@@ -119,12 +131,21 @@ def build_candidates(fetcher: Fetcher, election_id: str, area_code: str) -> dict
     A list, because two candidates can share a name; a consumer must treat more than one
     entry as ambiguous rather than pick one.
     """
-    out: dict[str, dict[int | None, dict]] = {}
-    for key, party, number in _candidate_rows(fetcher, election_id, area_code):
+    rows = list(_candidate_rows(fetcher, election_id, area_code))
+    return candidates_from_rows(rows, election_id, area_code)
+
+
+def candidates_from_rows(rows: list[tuple], election_id: str, area_code: str) -> dict[str, list[dict]]:
+    # Rows repeat once per voting district, so a candidacy is deduplicated by its number. A row
+    # with no readable number cannot be told apart that way; it is kept per party, with no id,
+    # so it is never joinable and two such same-name candidates in different parties stay two.
+    out: dict[str, dict[tuple, dict]] = {}
+    for key, party, number in rows:
         entry = {
             "party": party,
             "number": number,
             "id": candidate_id(election_id, area_code, number) if number is not None else None,
         }
-        out.setdefault(key, {})[number] = entry
-    return {k: [v[n] for n in sorted(v, key=lambda n: (n is None, n))] for k, v in sorted(out.items())}
+        slot = (0, number, "") if number is not None else (1, 0, party)
+        out.setdefault(key, {})[slot] = entry
+    return {k: [v[s] for s in sorted(v)] for k, v in sorted(out.items())}

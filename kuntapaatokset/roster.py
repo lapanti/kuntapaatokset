@@ -56,27 +56,16 @@ def genitive_candidates(name: str) -> list[str]:
 
 
 class Roster:
-    def __init__(
-        self, mapping: dict[str, str], candidates: dict[str, list[dict]] | None = None
-    ) -> None:
+    def __init__(self, mapping: dict[str, str]) -> None:
         self._by_name = {normalize(k): v for k, v in mapping.items()}
-        # Optional {name: [candidacy, …]} for the person-level join (`candidate`). Kept apart
-        # from the party map so overrides and fallbacks never invent a candidacy.
-        self._candidates = {normalize(k): v for k, v in (candidates or {}).items()}
 
     def party(self, name: str) -> str | None:
         key = self.key(name)
         return self._by_name[key] if key is not None else None
 
-    def candidate(self, name: str) -> list[dict] | None:
-        """The candidacies the matched roster entry has, or None. Matched with exactly the
-        rules `party` uses, so a name gets a candidacy only where it also gets its party
-        from the same entry."""
-        key = self.key(name)
-        return self._candidates.get(key) if key is not None else None
-
     def key(self, name: str) -> str | None:
-        """The normalized roster entry `name` matches, or None."""
+        """The normalized roster entry `name` matches, or None. `persons` resolves candidacies
+        through this, so a name's candidacy and its party come from the same entry."""
         n = normalize(name)
         if n in self._by_name:
             return n

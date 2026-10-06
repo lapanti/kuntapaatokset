@@ -8,7 +8,6 @@ Commands:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 
 from . import config, query, show
@@ -120,9 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "persons":
         from . import persons
 
-        path = persons.write(muni)
-        meta = json.loads(path.read_text(encoding="utf-8"))["_meta"]
-        print(f"  {path}: {meta['counts']}")
+        path, data = persons.write(muni)
+        print(f"  {path}: {data['_meta']['counts']}")
 
     elif args.command == "analyze":
         report, md_path = write_report(muni)

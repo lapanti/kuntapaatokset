@@ -20,7 +20,7 @@ from urllib.parse import urljoin
 
 from . import ktweb, prosevotes
 from .config import Municipality
-from .elections import build_candidates, build_roster
+from .elections import build_roster_and_candidates
 from .http import Fetcher, cache_path
 from .parse import (
     iso_date,
@@ -146,9 +146,9 @@ def crawl_roster(muni: Municipality, fetcher: Fetcher) -> dict[str, dict[str, st
     built: dict[str, dict[str, str]] = {}
     for term in muni.terms:
         code = muni.area_code(term.election)
-        roster = build_roster(fetcher, term.election, code)
+        roster, candidates = build_roster_and_candidates(fetcher, term.election, code)
         _write_json(roster_path(muni, term.election), roster)
-        _write_json(candidates_path(muni, term.election), build_candidates(fetcher, term.election, code))
+        _write_json(candidates_path(muni, term.election), candidates)
         built[term.election] = roster
     return built
 
