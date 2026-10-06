@@ -1,7 +1,11 @@
-"""Municipality configuration: which oncloudos site, and the councillor->party rosters.
+"""Municipality configuration: which portal, which engine, and the councillor->party rosters.
 
 A municipality is a YAML file under `config/municipalities/<slug>.yaml`. The roster is the
 join key that turns per-councillor roll-call votes into per-party behavior.
+
+`engine` names the crawler front-end: `oncloudos` (Dynasty/CloudOS, `<subdomain>.oncloudos.com`;
+Kirkkonummi, Espoo) or `ktweb` (Triplan KTweb at `host`; Vantaa). Engines differ in URLs and
+page layout only — every engine writes the same meeting JSON.
 
 Rosters are per council term: each Finnish municipal election produces a new council, and a
 councillor can switch parties between terms, so a vote must be attributed with the roster of
@@ -28,7 +32,9 @@ class Term:
 @dataclass
 class Municipality:
     slug: str
-    subdomain: str
+    subdomain: str = ""           # oncloudos: `<subdomain>.oncloudos.com`
+    engine: str = "oncloudos"     # which crawler front-end owns URL building and parsing
+    host: str = ""                # ktweb: the portal's hostname, e.g. `paatokset.vantaa.fi`
     name: str = ""
     municipality_code: str = ""   # stable across elections (Kirkkonummi = 257)
     terms: list[Term] = field(default_factory=list)   # sorted by start, newest first
@@ -38,9 +44,12 @@ class Municipality:
 
     @property
     def base_url(self) -> str:
+        if self.engine == "ktweb":
+            return f"https://{self.host}/ktwebbin/dbisa.dll/ktwebscr"
         return f"https://{self.subdomain}.oncloudos.com/cgi/DREQUEST.PHP"
 
     def url(self, **params: str) -> str:
+        """An oncloudos `DREQUEST.PHP?page=…&id=…` URL. Other engines build their own."""
         # oncloudos expects raw `&`-joined params; ids like `20262253-5` are safe unencoded.
         query = "&".join(f"{k}={v}" for k, v in params.items())
         return f"{self.base_url}?{query}"
@@ -64,9 +73,18 @@ def load(slug_or_path: str) -> Municipality:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     terms = [Term(election=t["election"], start=str(t["start"])) for t in data.get("terms") or []]
     terms.sort(key=lambda t: t.start, reverse=True)
+    engine = data.get("engine", "oncloudos")
+    if engine == "oncloudos" and not data.get("subdomain"):
+        raise ValueError(f"{path}: an oncloudos municipality needs `subdomain`")
+    if engine == "ktweb" and not data.get("host"):
+        raise ValueError(f"{path}: a ktweb municipality needs `host`")
+    if engine not in ("oncloudos", "ktweb"):
+        raise ValueError(f"{path}: unknown engine {engine!r} (oncloudos or ktweb)")
     return Municipality(
         slug=data.get("slug", path.stem),
-        subdomain=data["subdomain"],
+        subdomain=data.get("subdomain", ""),
+        engine=engine,
+        host=data.get("host", ""),
         name=data.get("name", ""),
         municipality_code=str(data.get("municipality_code", "")),
         terms=terms,
