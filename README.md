@@ -1,11 +1,13 @@
 # kuntapaatokset
 
-Scrape and analyze Finnish municipal decisions from **oncloudos** (Dynasty/CloudOS) portals,
-to see **what each party has actually driven** in local politics.
+Scrape and analyze Finnish municipal decisions from **oncloudos** (Dynasty/CloudOS) and
+**KTweb** (Triplan) portals, to see **what each party has actually driven** in local politics.
 
-Generic over any `<municipality>.oncloudos.com` site: point it at a municipality with a
-config file and the same crawler and parser apply. Built for Kirkkonummi first; reusable by
-party members in other oncloudos municipalities against their own public records.
+Generic over any `<municipality>.oncloudos.com` site and over KTweb portals such as
+`paatokset.vantaa.fi`: point it at a municipality with a config file (`engine: oncloudos` or
+`ktweb`) and the same analysis applies, because every engine writes the same meeting JSON.
+Built for Kirkkonummi first (Espoo and Vantaa follow); reusable by party members in other
+municipalities against their own public records.
 
 ## Status
 
@@ -195,6 +197,27 @@ pass `--force` to refetch.
 | One agenda item | `?page=meetingitem&id=<meeting>-<n>` | `parse_item` / `parse_votes` |
 | Officer decisions | `?page=official_search&...` | *(not yet)* |
 
+That is the `oncloudos` engine (`crawl.OncloudosEngine`). The `ktweb` engine
+(`kuntapaatokset/ktweb.py`, Vantaa) maps the same steps onto Triplan's KTweb, base
+`https://<host>/ktwebbin/dbisa.dll/ktwebscr`:
+
+| Page | URL | Parser |
+|------|-----|--------|
+| Bodies | `pk_tek_tweb.htm` (the `kirjaamo` select) | `ktweb.parse_bodies` |
+| Body's minutes | `pk_kokl_tweb.htm?kirjaamo=<body>&pvm1=<d.m.yyyy>&pvm2=<d.m.yyyy>&oper=where` | `ktweb.parse_body_page` |
+| One meeting | `pk_asil_tweb.htm?bid=<meeting>` | `ktweb.parse_meeting` |
+| One agenda item | `https://<host>/ktwebscr/fileshow?doctype=3&docid=<item>` — a PDF, read with `pdftotext` | `ktweb.parse_item` |
+| Item attachments | `pk_attn_tweb.htm?id=<item>` | `ktweb.parse_attachments` |
+
+Body ids are KTweb `kirjaamo` ids (Vantaa: 55038 Kaupunginvaltuusto, 55015 Kaupunginhallitus);
+meeting ids are `bid`s and item ids are `docid`s. The meetings list needs a date window, which
+the engine takes from the earliest configured term to the end of the current year. An item PDF
+holds every handling stage of the item; the engine keeps the block headed with this meeting's
+date and reads the Dynasty-style sections (`<Role> esitys:` is the päätösehdotus) out of it.
+Vantaa's text names voters by surname at best, so the "Äänestysraportti" attachment — full
+names and the party the report states (`votes[].recorded_parties`) — is the roll call of
+record; the text's tally stands only where no report is attached, with the names it has.
+
 ## Roster and party attribution
 
 Roll-call minutes record votes as prose: *"JAA äänestivät Lavanti Lauri, …; EI äänestivät …"* —
@@ -269,13 +292,15 @@ officer (not political) decisions: a separate stream with no party dimension.
 
 ## Adding a municipality
 
-Create `config/municipalities/<slug>.yaml` with the `subdomain`, `municipality_code`, and the
-`terms` list (each election + the date its council first sat), then:
+Create `config/municipalities/<slug>.yaml` with the `subdomain` (oncloudos) or `engine: ktweb`
+plus `host` (KTweb), the `municipality_code`, and the `terms` list (each election + the date its
+council first sat), then:
 
 ```bash
 python -m kuntapaatokset roster -m <slug>   # one roster per term, by code
 python -m kuntapaatokset bodies -m <slug>
 ```
 
-No hand-typed roster needed. Works for oncloudos/Dynasty portals; other portal families
-(Tweb, CaseM) would need a separate fetch/parse adapter.
+No hand-typed roster needed. Works for oncloudos/Dynasty and KTweb/Triplan portals; another
+portal family (CaseM, CloudNC) needs a new engine: a module with the `ktweb.Engine` interface
+that turns its pages into the parsed item dict `crawl.apply_item` consumes.
