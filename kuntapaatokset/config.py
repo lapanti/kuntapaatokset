@@ -48,6 +48,8 @@ class Municipality:
     # Manual name->party corrections that win over the election-derived roster (naming
     # variants, or a documented mid-term switch). Applied to every term.
     roster_overrides: dict[str, str] = field(default_factory=dict)
+    # Misspelled surnames in surname-only roll calls -> the spelling the participant list uses.
+    surname_aliases: dict[str, str] = field(default_factory=dict)
 
     @property
     def base_url(self) -> str:
@@ -106,4 +108,5 @@ def load(slug_or_path: str) -> Municipality:
         hva_code=str(data.get("hva_code", "")),
         terms=terms,
         roster_overrides=data.get("roster_overrides") or {},
+        surname_aliases=data.get("surname_aliases") or {},
     )

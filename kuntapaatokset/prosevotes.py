@@ -275,20 +275,36 @@ def _resolve_part(part: str, by_surname, by_full) -> list[str] | None:
     return None
 
 
-def resolve_surnames(vote: dict, participants: list[tuple[str, str]] | None) -> None:
+def resolve_surnames(
+    vote: dict,
+    participants: list[tuple[str, str]] | None,
+    term_participants: list[tuple[str, str]] | None = None,
+    aliases: dict[str, str] | None = None,
+) -> None:
     """Replace the surnames of a `named_by: "surname"` vote with full names, in place.
 
-    Resolves only against the meeting's voting participants, and only a surname that is unique
+    Resolves against the meeting's voting participants, and only a surname that is unique
     among them. Anything else stays as written and is listed in `unresolved`, so it counts as
     `tuntematon` downstream rather than being guessed. The written form is kept in
     `as_written`.
+
+    Two narrow additions, each recorded on the vote:
+    - `aliases` (config `surname_aliases`) corrects a misspelling in the minutes before lookup
+      ("Thure-Toivainen" -> "Thure-Toivanen"); the written form stays in `as_written`.
+    - `term_participants` is the same body's voting participants across its meetings in this
+      term. It is consulted only for a surname that matches *nobody* in the meeting's own list
+      (a voter the Osallistujat table omits), only when unique there, and only for a person not
+      already named in this vote. Such names are listed in `resolved_from_term`.
     """
     if vote.get("named_by") != "surname":
         return
     pool = voting_pool(participants or [])
     by_surname, by_full = _index(pool)
+    term_by_surname, term_by_full = _index(voting_pool(term_participants or []))
+    aliases = {normalize(k): v for k, v in (aliases or {}).items()}
     as_written = {k: list(vote[k]) for k in ("jaa", "ei", "tyhja")}
     unresolved: list[str] = []
+    from_term: list[str] = []
     for outcome in ("jaa", "ei", "tyhja"):
         written = as_written[outcome]
         # A shared surname written as often in one list as participants carry it ("Laakso"
@@ -304,13 +320,32 @@ def resolve_surnames(vote: dict, participants: list[tuple[str, str]] | None) -> 
                 if whole[part]:
                     out.append(whole[part].pop(0))
                 continue
-            full = _resolve_part(part, by_surname, by_full) if pool else None
+            lookup = aliases.get(normalize(part), part)
+            full = _resolve_part(lookup, by_surname, by_full) if pool else None
+            if not full and normalize(lookup) not in by_surname:
+                term = _resolve_part(lookup, term_by_surname, term_by_full)
+                if term and len(term) == 1:
+                    full = term
+                    from_term.append((outcome, len(out), part, term[0]))
             if full:
                 out.extend(full)
             else:
                 out.append(part)
                 unresolved.append(part)
         vote[outcome] = out
+    # Never a second vote for one person: a term-resolved name that this vote already names
+    # goes back to its written form.
+    kept = []
+    for outcome, index, part, name in from_term:
+        if sum(vote[k].count(name) for k in ("jaa", "ei", "tyhja")) > 1:
+            vote[outcome][index] = part
+            unresolved.append(part)
+        else:
+            kept.append(name)
     vote["as_written"] = as_written
     vote["names_from"] = "osallistujat" if pool else None
     vote["unresolved"] = unresolved
+    if kept:
+        vote["resolved_from_term"] = kept
+    else:
+        vote.pop("resolved_from_term", None)

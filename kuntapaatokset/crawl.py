@@ -209,12 +209,12 @@ def apply_item(
     *,
     attachment_bytes: Callable[[str], bytes | None] | None = None,
     meeting_date: str | None = None,
-    participants: Callable[[], list[tuple[str, str]] | None] | None = None,
+    participants: Callable[[], dict | None] | None = None,
 ) -> dict:
     """Fill one agenda item from its parsed document (`parse.parse_item` or `ktweb.parse_item`).
 
-    `participants()` returns the meeting's Osallistujat rows, or None when unavailable. It is
-    called only for a roll call minuted by surname (`prosevotes`), whose names it resolves.
+    `participants()` returns the surname-resolution context (`_participants_reader`), or None
+    when unavailable. It is called only for a roll call minuted by surname (`prosevotes`).
 
     Shared by the live crawl and the offline `reparse` backfill so the two cannot produce
     different records from the same bytes.
@@ -285,9 +285,11 @@ def apply_item(
             item["initiative"] = initiative
 
     if any(v.get("named_by") == "surname" for v in item["votes"]):
-        rows = participants() if participants else None
+        ctx = (participants() if participants else None) or {}
         for vote in item["votes"]:
-            prosevotes.resolve_surnames(vote, rows)
+            prosevotes.resolve_surnames(
+                vote, ctx.get("meeting"), ctx.get("term"), ctx.get("aliases")
+            )
             if vote.get("unresolved"):
                 print(
                     f"  note {item['id']}: unresolved surnames {vote['unresolved']}",
@@ -442,16 +444,43 @@ def _votes_from_attachments(
     return votes, unavailable
 
 
-def _participants_reader(engine, muni: Municipality, meeting: dict, read_text):
-    """A memoised zero-argument reader of the meeting's participants for `apply_item`, or None
-    when the engine has no participant list (KTweb)."""
+def _participants_reader(
+    engine, muni: Municipality, meeting: dict, read_cached, body_dir: str, term_memo: dict
+):
+    """A memoised zero-argument reader for `apply_item`'s surname resolution, or None when the
+    engine has no participant list (KTweb). It returns
+    `{"meeting": rows, "term": rows, "aliases": {...}}`:
+
+    - `meeting`: this meeting's Osallistujat rows.
+    - `term`: the rows of every meeting of the same body in the same term that is on disk,
+      read from cache only (`read_cached` never fetches), memoised in `term_memo` per term.
+    - `aliases`: the config's `surname_aliases`.
+    """
     if not hasattr(engine, "participants"):
         return None
     memo: list = []
 
+    def term_rows() -> list[tuple[str, str]]:
+        term = muni.term_for_date(meeting.get("date"))
+        if term is None:
+            return []
+        key = (body_dir, term.election)
+        if key not in term_memo:
+            rows: list[tuple[str, str]] = []
+            for path in sorted((DATA_ROOT / muni.slug / "meetings" / body_dir).glob("*.json")):
+                other = json.loads(path.read_text(encoding="utf-8"))
+                if muni.term_for_date(other.get("date")) is term:
+                    rows.extend(engine.participants(muni, other, read_cached) or [])
+            term_memo[key] = rows
+        return term_memo[key]
+
     def read():
         if not memo:
-            memo.append(engine.participants(muni, meeting, read_text))
+            memo.append({
+                "meeting": engine.participants(muni, meeting, read_cached),
+                "term": term_rows(),
+                "aliases": muni.surname_aliases,
+            })
         return memo[0]
 
     return read
@@ -471,7 +500,13 @@ def crawl_meeting(
     meeting["id"] = meeting_id
     # Attribute with the roster of this meeting's council term (None if it predates all terms).
     roster = roster_for_meeting(muni, load_rosters(muni), meeting) or Roster({})
+    body_slug = _slug(body or meeting.get("body") or "unknown")
 
+    def read_cached(url: str) -> str | None:
+        path = cache_path(fetcher.cache_dir, url)
+        return path.read_text(encoding="utf-8") if path.exists() else None
+
+    participants = _participants_reader(engine, muni, meeting, read_cached, body_slug, {})
     for item in meeting["items"]:
         item_url = engine.item_url(muni, item)
         sources = engine.item_sources(muni, item, fetcher.get, fetcher.get_bytes)
@@ -482,10 +517,9 @@ def crawl_meeting(
             roster,
             attachment_bytes=fetcher.get_bytes,
             meeting_date=meeting.get("date"),
-            participants=_participants_reader(engine, muni, meeting, fetcher.get),
+            participants=participants,
         )
 
-    body_slug = _slug(body or meeting.get("body") or "unknown")
     _write_json(DATA_ROOT / muni.slug / "meetings" / body_slug / f"{meeting_id}.json", meeting)
     return meeting
 
@@ -582,10 +616,13 @@ def reparse(
             return None
         return path.read_bytes()
 
+    term_memo: dict = {}
     for path in paths:
         meeting = json.loads(path.read_text(encoding="utf-8"))
         roster = roster_for_meeting(muni, rosters, meeting) or Roster({})
-        participants = _participants_reader(engine, muni, meeting, cached_text)
+        participants = _participants_reader(
+            engine, muni, meeting, cached_text, path.parent.name, term_memo
+        )
         for item in meeting.get("items", []):
             item_url = engine.item_url(muni, item)
             sources = engine.item_sources(muni, item, cached_text, cached_bytes)

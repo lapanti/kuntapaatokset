@@ -63,7 +63,9 @@ tallies are attached to each meeting at crawl time using the rosters on disk.
   Aittakumpu …". `prosevotes` reads them and resolves each surname against the meeting page's
   Osallistujat table, never the roster. Such votes carry `named_by: surname`, `as_written` and
   `unresolved`; an unresolved surname counts as `tuntematon`. Check the `note … unresolved
-  surnames` lines after a crawl.
+  surnames` lines after a crawl, then `reparse`: a voter missing from one meeting's table resolves
+  from the body's other meetings in the term (`resolved_from_term`) only once those are on disk.
+  A misspelt surname gets a commented `surname_aliases` entry in the config.
 - **Äänestyslista PDFs** (Espoo): the item text has no named roll call, only an "Äänestyslista §
   N" attachment. The crawl reads it with `pdftotext` (`apt install poppler-utils`); without it the
   crawl raises. Such votes carry `source: aanestyslista`, an `attachment` URL and a `direction`
