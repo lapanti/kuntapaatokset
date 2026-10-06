@@ -125,9 +125,7 @@ _ITEM_ROW_RE = re.compile(
 _ATTN_LINK_RE = re.compile(r"pk_attn_tweb\.htm\?id=(\d+)", re.I)
 
 
-def _iso_date(fi: str) -> str:
-    d, m, y = fi.split(".")
-    return f"{y}-{int(m):02d}-{int(d):02d}"
+_iso_date = dynasty.iso_date
 
 
 def _dedupe_body(name: str) -> str:
@@ -202,13 +200,18 @@ def item_text(data: bytes) -> str:
         encoding = m.group(1).decode("ascii", "ignore") if m else "utf-8"
         text = dynasty.to_text(data.decode(encoding, errors="replace"))
     text = text.replace("\f", "\n")
-    # `pdftotext` keeps the justified layout's soft hyphens: "takauk-\nsen" is one word.
-    text = re.sub(r"(?<=\w)-\n[ \t]*(?=[a-zåäö])", "", text)
+    # `pdftotext` keeps the justified layout's soft hyphens: "takauk-\nsen" is one word. Only
+    # a lower-case letter before the hyphen is a syllable break; "ICT-\ntaidot", "EU-\nmaat"
+    # are real hyphens in compounds and keep them.
+    text = re.sub(r"(?<=[a-zåäö])-\n[ \t]*(?=[a-zåäö])", "", text)
+    text = re.sub(r"(?<=[A-ZÅÄÖ0-9])-\n[ \t]*(?=[a-zåäö])", "-", text)
     return text
 
 
 # One block per handling stage. The header is the body and the meeting that handled the item:
-# "Kaupunginhallitus 24.8.2026 § 6", "Kaupunginvaltuusto 21.9.2026 § 5".
+# "Kaupunginhallitus 24.8.2026 § 6", "Kaupunginvaltuusto 21.9.2026 § 5". A prose line can end
+# the same way ("… on ollut kaupunginhallituksen päätöksen 26.1.2026 § 16"), so a header also
+# has to be followed by a section label — `_stage_headers` checks that.
 _STAGE_RE = re.compile(
     r"^[ \t]*(?P<body>[A-ZÅÄÖ][^\n§]{2,80}?)[ \t]+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})[ \t]+§[ \t]*(?P<n>\d+)[ \t]*$",
     re.M,
@@ -219,8 +222,10 @@ _STAGE_RE = re.compile(
 # "Kaupunginhallituksen esitys:"); the colon is required there so a sentence that happens to
 # open with "esitys" is not a label. Swedish for the Swedish-language bodies.
 _LABELS: list[tuple[str, str | None]] = [
-    (r"(?:[A-ZÅÄÖa-zåäö][\wåäö-]+ ){1,2}esitys:", "paatosehdotus"),
-    (r"(?:[A-ZÅÄÖa-zåäö][\wåäö-]+ ){1,2}förslag:", "paatosehdotus"),
+    # "Kaupunginjohtajan esitys", "Kaupunkiympäristön toimialan apulaiskaupunginjohtajan
+    # esitys:" — one to five words of role, colon optional when the label is alone on its line.
+    (r"[A-ZÅÄÖ][\wåäö.-]+(?: [\wåäö.-]+){0,4} esitys:?", "paatosehdotus"),
+    (r"[A-ZÅÄÖ][\wåäö.-]+(?: [\wåäö.-]+){0,4} förslag:?", "paatosehdotus"),
     (r"Käsittely:?", "kasittely"),
     (r"Behandling:?", "kasittely"),
     (r"Päätös:?", "paatos"),
@@ -251,10 +256,29 @@ def _label_key(label: str) -> str | None:
     return None
 
 
+def _at_paragraph_start(text: str, pos: int) -> bool:
+    """Whether `pos` opens a paragraph: block start, or only whitespace with a blank line
+    since the previous text. Wrapped prose never has that; a label always does."""
+    before = text[:pos]
+    return not before.strip() or bool(re.search(r"\n[ \t]*\n[ \t]*$", before))
+
+
+def _labels(block: str) -> list[re.Match]:
+    """Section labels in `block`. The `<Role> esitys:` form is also prose ("… valtuutettu
+    Kasosen esitys: …" can wrap onto a line start), so it counts only at a paragraph start."""
+    out = []
+    for m in _LABEL_RE.finditer(block):
+        key = _label_key(m.group("label"))
+        if key == "paatosehdotus" and not _at_paragraph_start(block, m.start()):
+            continue
+        out.append(m)
+    return out
+
+
 def _sections(block: str) -> tuple[dict[str, str], int, bool]:
     """`(sections, paatos label count, swedish)` for one stage's text. Last label wins, as in
     `parse.parse_sections`; attachment lists concatenate."""
-    marks = [(m.start(), m.end(), m.group("label")) for m in _LABEL_RE.finditer(block)]
+    marks = [(m.start(), m.end(), m.group("label")) for m in _labels(block)]
     sections: dict[str, str] = {}
     paatos_labels = 0
     swedish = False
@@ -325,11 +349,30 @@ def parse_inline_votes(text: str) -> list[dict]:
     return votes
 
 
+def _stage_headers(text: str) -> list[re.Match]:
+    """Stage headers: a `<Body> d.m.yyyy § n` line that is a paragraph of its own (blank
+    lines on both sides) or whose next non-blank line is a section label. A sentence in the
+    selostus that happens to end with a decision reference ("… on ollut kaupunginhallituksen
+    päätöksen 26.1.2026 § 16" / "mukaisesti nähtävillä") wraps straight into more prose and
+    is neither, so it stays in the text it belongs to."""
+    out = []
+    for m in _STAGE_RE.finditer(text):
+        following = text[m.end():]
+        isolated = _at_paragraph_start(text, m.start()) and bool(
+            re.match(r"[ \t]*\n[ \t]*\n", following)
+        )
+        nxt = re.match(r"\s*([^\n]*)", following)
+        label = _LABEL_RE.match(nxt.group(1) if nxt else "")
+        if isolated or (label and _label_key(label.group("label"))):
+            out.append(m)
+    return out
+
+
 def _own_stage(text: str, meeting: dict) -> tuple[str, str]:
     """`(preamble, own block)`: the text before the first stage header, and the block of the
     stage this meeting minuted — the last header dated like the meeting, else the last header
     at all, else the whole text (a `Kokouksen laillisuus` item has no stages)."""
-    headers = list(_STAGE_RE.finditer(text))
+    headers = _stage_headers(text)
     if not headers:
         return "", text
     preamble = text[: headers[0].start()]
