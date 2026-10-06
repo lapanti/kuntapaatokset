@@ -29,3 +29,10 @@ roster_overrides:
   # No override, by design: Räf Marika, Aavaparta Tiina, Taussi Liina and Peltoniemi Noora
   # vote regularly but appear in neither the KV-2021 nor the KV-2025 candidate file under any
   # spelling. Their party is not in the record this repo reads, so they stay `tuntematon`.
+
+# The candidate-file spelling of each overridden name, so `persons` can link the voter to their
+# candidacy (vaalikone answers). Linked only to a candidacy of the override's party.
+candidate_aliases:
+  "Kauste Mika": "Kauste Mikki"
+  "Shafie Omar": "Adam Omar Shafie"
+  "Jama Mohammed": "Jama Mohamed"

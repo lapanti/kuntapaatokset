@@ -24,3 +24,8 @@ roster_overrides:
   # Minutes spell her "Presnukhina Anna"; the candidate file (both terms) has "Presnukhina
   # Anja", vihr. Same person — a minutes spelling variant.
   "Presnukhina Anna": vihr
+
+# The candidate-file spelling of each overridden name, so `persons` can link the voter to their
+# candidacy (vaalikone answers). Linked only to a candidacy of the override's party.
+candidate_aliases:
+  "Presnukhina Anna": "Presnukhina Anja"
