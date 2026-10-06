@@ -91,9 +91,10 @@ negated side keeps its negation in the label ("eivät kannattaneet toivomuksen h
 because dropping it would invert the side. Where the tally names a different proposer than the
 order sentence, the order stands, `direction.conflict` quotes the tally and the vote is `suspect`.
 The surnames resolve to full names against the meeting's own Osallistujat table, never against
-the candidate roster; a surname that is shared stays as written under `unresolved`. A surname
-the table omits entirely falls back to the same body's participants across the term, only when
-unique there (`resolved_from_term`). A misspelling in the minutes is corrected only by a
+the candidate roster; a surname that is shared stays as written under `unresolved`. When the
+meeting has a table but it omits a voter entirely, that surname falls back to the same body's
+participants across the term, only when unique there (`resolved_from_term`). A meeting page with
+no table resolves nothing and the crawl warns. A misspelling in the minutes is corrected only by a
 documented `surname_aliases` entry in the config.
 
 An order is paired with the vote it governs through the **tally sentence** that follows it
