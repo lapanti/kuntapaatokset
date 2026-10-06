@@ -46,6 +46,9 @@ def _pick_encoding(body: bytes, apparent: str | None, declared: str | None) -> s
         charset = m.group(1).decode("ascii", "ignore").lower()
         if charset in ("iso-8859-1", "latin-1", "latin1", "iso8859-1"):
             return "iso-8859-1"
+        # KTweb (Vantaa) declares windows-1252; chardet reads its Finnish as something else.
+        if charset in ("windows-1252", "cp1252"):
+            return "cp1252"
     return apparent or declared or "utf-8"
 
 
