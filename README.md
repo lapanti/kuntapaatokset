@@ -128,6 +128,24 @@ classified `procedural_substantive`, keep their `rationale`, and stay in query r
 procedural rounds in the record carry a stated reason; `procedural_plain` (pure timing, no reason
 given) currently matches none of them, and is listed rather than dropped if it ever does.
 
+## Joining voters to their vaalikone answers
+
+`an external dataset` holds each candidate's vaalikone answers keyed by the vaalit.fi candidacy,
+`election_results.id` = `{kunta|alue}-{year}:{area code}:{candidate number}`. `roster` writes
+`data/<muni>/candidates-<election>.json` alongside each roster with that id per candidate, and
+`persons` writes `data/<muni>/persons.json`: one row per distinct voter per term, resolved with
+the same precedence as party attribution and labelled with how:
+
+| `match` | meaning | joinable |
+|---|---|---|
+| `own` | the meeting term's own candidate file | yes, unless `ambiguous` |
+| `fallback` | another term's file (serving across a term boundary); the id is that election's candidacy | yes, unless `ambiguous` |
+| `override` | `roster_overrides` gives a party for a spelling variant; no candidacy is recorded | no |
+| `tuntematon` | no match, including surnames left `unresolved` | no |
+
+Vote files stay keyed by name; the table is rebuilt offline from them. Which side a vote was on
+still comes only from `votes[].direction`.
+
 ## Querying what parties drive
 
 ```bash
