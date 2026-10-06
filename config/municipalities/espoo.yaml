@@ -15,6 +15,9 @@ terms:
     start: "2021-08-01"
 
 # Manual name->party corrections applied on top of the election-derived roster (they win).
-# Roll-call minutes name voters as "Sukunimi Etunimi". Add entries here when `analyze` reports
-# unmatched names.
-roster_overrides: {}
+# Espoo's äänestyslista PDFs name voters as "Sukunimi Etunimi". Add entries here when `analyze`
+# reports unmatched names.
+roster_overrides:
+  # Äänestyslista spells him "Kauste Mika"; the candidate file (both terms) has "Kauste Mikki",
+  # vihr. Same person — a first-name variant.
+  "Kauste Mika": vihr
