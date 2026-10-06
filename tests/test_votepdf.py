@@ -152,6 +152,42 @@ class VotePdfTest(unittest.TestCase):
         # The second block never inherits the first block's header or voters.
         self.assertEqual(second["jaa"], [])
 
+    def test_substitutes_page_breaks_and_uppercase_header(self):
+        text = """\
+7                          Rasismin vastainen sitoumus
+JAA: Palautus / EI: Jatkuu / Tyhjää
+Annettuja ääniä yhteensä   3
+Ei äänestänyt              1
+Äänet vaihtoehdoittain
+Ei                         2
+Jaa                        1
+Tyhjä                      0
+Äänet äänestäjittäin
+Laiho Mia          (Ei äänestänyt)
+Hellström Martti (Guzenina Jaa
+Maria)
+Kling Eero (Nores Mia)     Ei
+Hertell Sirpa              Ei
+(Sammallahti Tere)
+\x0c2. Äänestys:   Jaa Keronen 7.4 / Ei vastaan / Tyhjä
+               Annettuja ääniä yhteensä    1
+               Äänet vaihtoehdoittain
+               Ei                          1
+               Jaa                         0
+               Tyhjä                       0
+               Äänet äänestäjittäin
+               Limnéll Jarno               Ei
+"""
+        first, second = parse_vote_pdf(text)
+        self.assertEqual(first["jaa"], ["Hellström Martti"])
+        self.assertEqual(first["ei"], ["Kling Eero", "Hertell Sirpa"])
+        self.assertEqual(first["totals"], {"jaa": 1, "ei": 2, "tyhja": 0})
+        self.assertEqual(first["direction"]["jaa_label"], "Palautus")
+        self.assertEqual(first["direction"]["ei_label"], "Jatkuu")
+        self.assertIsNone(first.get("section"))
+        self.assertEqual(second["ei"], ["Limnéll Jarno"])
+        self.assertEqual(second["direction"]["jaa_label"], "Keronen 7.4")
+
     def test_no_anchor_means_no_votes(self):
         self.assertEqual(parse_vote_pdf("Kokousasia PDF-muodossa\n"), [])
 

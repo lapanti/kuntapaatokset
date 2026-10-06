@@ -21,3 +21,8 @@ roster_overrides:
   # Äänestyslista spells him "Kauste Mika"; the candidate file (both terms) has "Kauste Mikki",
   # vihr. Same person — a first-name variant.
   "Kauste Mika": vihr
+  # Äänestyslista spells him "Shafie Omar"; the KV-2025 candidate file has "Adam Omar Shafie",
+  # sdp. Same person — the file carries all three names, the minutes two.
+  "Shafie Omar": sdp
+  # One report spells "Jama Mohammed"; the candidate file has "Jama Mohamed", sdp.
+  "Jama Mohammed": sdp
