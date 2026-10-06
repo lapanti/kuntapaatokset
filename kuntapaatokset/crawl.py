@@ -18,7 +18,7 @@ import requests
 from pathlib import Path
 from urllib.parse import urljoin
 
-from . import ktweb
+from . import ktweb, prosevotes
 from .config import Municipality
 from .elections import build_roster
 from .http import Fetcher, cache_path
@@ -29,6 +29,7 @@ from .parse import (
     parse_initiative,
     parse_item,
     parse_meeting,
+    parse_participants,
 )
 from .roster import Roster
 from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text, report_meeting_date
@@ -64,6 +65,11 @@ class OncloudosEngine:
 
     def parse_item(self, muni: Municipality, sources: dict, meeting: dict) -> dict:
         return parse_item(sources["page"])
+
+    def participants(self, muni: Municipality, meeting: dict, read_text) -> list[tuple[str, str]] | None:
+        """The meeting page's Osallistujat rows, or None when the page is unavailable."""
+        page = read_text(meeting.get("url") or muni.url(page="meeting", id=meeting["id"]))
+        return None if page is None else parse_participants(page)
 
 
 def engine_for(muni: Municipality):
@@ -203,8 +209,12 @@ def apply_item(
     *,
     attachment_bytes: Callable[[str], bytes | None] | None = None,
     meeting_date: str | None = None,
+    participants: Callable[[], list[tuple[str, str]] | None] | None = None,
 ) -> dict:
     """Fill one agenda item from its parsed document (`parse.parse_item` or `ktweb.parse_item`).
+
+    `participants()` returns the meeting's Osallistujat rows, or None when unavailable. It is
+    called only for a roll call minuted by surname (`prosevotes`), whose names it resolves.
 
     Shared by the live crawl and the offline `reparse` backfill so the two cannot produce
     different records from the same bytes.
@@ -273,6 +283,16 @@ def apply_item(
         initiative = parse_initiative(parsed["text"], item["title"])
         if initiative:
             item["initiative"] = initiative
+
+    if any(v.get("named_by") == "surname" for v in item["votes"]):
+        rows = participants() if participants else None
+        for vote in item["votes"]:
+            prosevotes.resolve_surnames(vote, rows)
+            if vote.get("unresolved"):
+                print(
+                    f"  note {item['id']}: unresolved surnames {vote['unresolved']}",
+                    file=sys.stderr,
+                )
 
     directions = parsed["directions"]
     for vi, vote in enumerate(item["votes"], 1):
@@ -422,6 +442,21 @@ def _votes_from_attachments(
     return votes, unavailable
 
 
+def _participants_reader(engine, muni: Municipality, meeting: dict, read_text):
+    """A memoised zero-argument reader of the meeting's participants for `apply_item`, or None
+    when the engine has no participant list (KTweb)."""
+    if not hasattr(engine, "participants"):
+        return None
+    memo: list = []
+
+    def read():
+        if not memo:
+            memo.append(engine.participants(muni, meeting, read_text))
+        return memo[0]
+
+    return read
+
+
 def crawl_meeting(
     muni: Municipality, fetcher: Fetcher, meeting_id: str, *, body: str | None = None
 ) -> dict:
@@ -447,6 +482,7 @@ def crawl_meeting(
             roster,
             attachment_bytes=fetcher.get_bytes,
             meeting_date=meeting.get("date"),
+            participants=_participants_reader(engine, muni, meeting, fetcher.get),
         )
 
     body_slug = _slug(body or meeting.get("body") or "unknown")
@@ -549,6 +585,7 @@ def reparse(
     for path in paths:
         meeting = json.loads(path.read_text(encoding="utf-8"))
         roster = roster_for_meeting(muni, rosters, meeting) or Roster({})
+        participants = _participants_reader(engine, muni, meeting, cached_text)
         for item in meeting.get("items", []):
             item_url = engine.item_url(muni, item)
             sources = engine.item_sources(muni, item, cached_text, cached_bytes)
@@ -563,6 +600,7 @@ def reparse(
                 roster,
                 attachment_bytes=cached_bytes,
                 meeting_date=meeting.get("date"),
+                participants=participants,
             )
             stats["items"] += 1
         stats["meetings"] += 1

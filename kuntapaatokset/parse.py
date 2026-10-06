@@ -140,6 +140,25 @@ def parse_meeting(page: str) -> dict:
     }
 
 
+_PARTICIPANTS_TABLE_RE = re.compile(r"<table class='tbl participants'.*?</table>", re.S)
+_PARTICIPANT_ROW_RE = re.compile(
+    r"<tr class='trDat[^']*'>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>", re.S
+)
+
+
+def parse_participants(page: str) -> list[tuple[str, str]]:
+    """`(name, role)` rows of a meeting page's Osallistujat table, names "Sukunimi Etunimi".
+
+    Not stored in the meeting file: it is read when surname-only roll calls need resolving
+    (`prosevotes.resolve_surnames`). A page without the table gives `[]`.
+    """
+    table = _PARTICIPANTS_TABLE_RE.search(repair_encoding(page))
+    if not table:
+        return []
+    clean = lambda s: re.sub(r"\s+", " ", html.unescape(_TAG.sub(" ", s))).strip()  # noqa: E731
+    return [(clean(n), clean(r)) for n, r in _PARTICIPANT_ROW_RE.findall(table.group(0))]
+
+
 # --- votes (within a meeting item) ----------------------------------------
 
 # Minutes use singular or plural forms depending on how many voted: "ääntä"/"ääni" for the
@@ -889,8 +908,15 @@ def parse_item(page: str) -> dict:
     # whole item would pull sub-body roll calls — different membership and name order — into
     # the current meeting's votes, and overwrite this body's sections with an earlier stage's.
     own = _HISTORY_SPLIT_RE.split(to_text(content_region(repaired)), maxsplit=1)[0]
-    votes = parse_votes(own)
     sections = parse_sections(own)
+    from . import prosevotes  # imports this module's markers; deferred to avoid a cycle
+
+    if prosevotes.has_prose_votes(own):
+        # "JAA-äänen antoivat <surnames>" (Länsi-Uusimaa): its own layout and order sentences.
+        votes, directions = prosevotes.parse(own, sections.get("kasittely"))
+    else:
+        votes = parse_votes(own)
+        directions = parse_directions(own, votes, sections.get("kasittely"))
     return {
         "title": _title(repaired),
         # The body's own decision. Previously reconstructed by splitting on the last standalone
@@ -899,7 +925,7 @@ def parse_item(page: str) -> dict:
         "decision": sections.get("paatos"),
         "sections": sections,
         "votes": votes,
-        "directions": parse_directions(own, votes, sections.get("kasittely")),
+        "directions": directions,
         "proposals": parse_proposals(sections.get("kasittely")),
         "attachments": parse_attachments(repaired),
         "lang": "sv" if _is_swedish(sections, own) else "fi",
