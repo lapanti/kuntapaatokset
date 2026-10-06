@@ -1,0 +1,423 @@
+"""KTweb (Triplan) engine: Vantaa's `paatokset.vantaa.fi`.
+
+KTweb is a different product from Dynasty/CloudOS, so the URLs and page layouts here are its
+own, but the output is the same meeting JSON `crawl` writes for every engine. The portal, as
+probed in October 2026:
+
+    B = https://<host>/ktwebbin/dbisa.dll/ktwebscr
+    B/pk_tek_tweb.htm                       bodies: the `kirjaamo` <select>
+    B/pk_kokl_tweb.htm?kirjaamo=<id>&pvm1=d.m.yyyy&pvm2=d.m.yyyy&oper=where
+                                            a body's minutes (pöytäkirjat) in a date window;
+                                            without a window the list comes back empty
+    B/pk_asil_tweb.htm?bid=<meeting>        the agenda: § / title / attachment count per item
+    B/pk_attn_tweb.htm?id=<item>            the item's attachments
+    https://<host>/ktwebscr/fileshow?doctype=3&docid=<item>[&version=N]
+                                            the item document itself — a PDF, or HTML when the
+                                            agenda offers an accessible version (the same URL
+                                            under `dbisa.dll` answers "File type error")
+
+Only minutes are crawled (`pk_*`); the agendas of unheld meetings (`epj_*`) are not.
+
+An item document is one PDF per agenda item: title, diary number, the background text, then
+one block per handling stage, each opened by a header such as `Kaupunginhallitus 24.8.2026 § 6`
+and closed with `_____`. Inside a stage the labels are `<Role> esitys:`, `Käsittely:`,
+`Päätös:`, `Liitteet`, `Muutoksenhakuohje:`, `Lisätiedot:`. The meeting's own stage is the last
+block whose header date is the meeting date; everything before the first header is the
+selostus. Roll calls are minuted two ways: the hallitus writes the voters inline by surname
+("annettiin 13 jaa-ääntä (Karinen, Tammi, … ja Tuomainen) ja 2 ei-ääntä (Roininen, Niikko)"),
+the valtuusto writes the counts only — and both attach an "Äänestysraportti" PDF with every
+voter's full name and party (`votepdf._parse_vote_report`). The report is therefore the roll
+call of record here, and `parse_item` says so with `prefer_attachment_votes`; the inline
+surnames are kept only when no report is attached.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from datetime import date
+from urllib.parse import urlencode
+
+from . import parse as dynasty
+from .config import Municipality
+from .votepdf import pdf_text
+
+# --- URLs ---------------------------------------------------------------------------------
+
+
+def script_url(muni: Municipality, script: str, **params: str) -> str:
+    query = f"?{urlencode(params)}" if params else ""
+    return f"{muni.base_url}/{script}{query}"
+
+
+def file_url(muni: Municipality, docid: str, version: str | None = None) -> str:
+    """Permalink of an item document or attachment. Host-root path, see the module docstring."""
+    suffix = f"&version={version}" if version else ""
+    return f"https://{muni.host}/ktwebscr/fileshow?doctype=3&docid={docid}{suffix}"
+
+
+def _fi_date(iso: str) -> str:
+    y, m, d = iso.split("-")
+    return f"{int(d)}.{int(m)}.{y}"
+
+
+def meetings_url(muni: Municipality, body_id: str, since: str, until: str) -> str:
+    """The body's minutes between two ISO dates (inclusive)."""
+    return script_url(
+        muni, "pk_kokl_tweb.htm",
+        kirjaamo=body_id, pvm1=_fi_date(since), pvm2=_fi_date(until), oper="where",
+    )
+
+
+# --- bodies (pk_tek_tweb.htm) -----------------------------------------------------------
+
+_SELECT_RE = re.compile(r'<select[^>]+name="kirjaamo"[^>]*>(.*?)</select>', re.S | re.I)
+_OPTION_RE = re.compile(r'<option[^>]*value="(\d+)"[^>]*>(.*?)</option>', re.S | re.I)
+
+
+def parse_bodies(page: str) -> list[dict]:
+    m = _SELECT_RE.search(page)
+    if not m:
+        return []
+    seen: dict[str, str] = {}
+    for bid, name in _OPTION_RE.findall(m.group(1)):
+        name = re.sub(r"\s+", " ", html.unescape(name)).strip()
+        if bid not in seen and name:
+            seen[bid] = name
+    return [{"id": bid, "name": name} for bid, name in seen.items()]
+
+
+# --- meetings list (pk_kokl_tweb.htm) ---------------------------------------------------
+
+_MEETING_ROW_RE = re.compile(
+    r'<tr class="data\d">\s*<td class="data"\s*>(?P<body>.*?)</td>\s*'
+    r'<td class="data"\s*><a\s+href="[^"]*pk_asil_tweb\.htm\?bid=(?P<bid>\d+)"[^>]*>(?P<when>.*?)</a>',
+    re.S | re.I,
+)
+
+
+def parse_body_page(page: str) -> dict:
+    """The body's name and its meeting ids, newest first as the portal lists them."""
+    body = None
+    ids: list[str] = []
+    for m in _MEETING_ROW_RE.finditer(page):
+        if body is None:
+            # "Kaupunginvaltuusto: Kaupunginvaltuusto" — Toimielin: Kokous.
+            body = html.unescape(m.group("body")).split(":")[0].strip() or None
+        if m.group("bid") not in ids:
+            ids.append(m.group("bid"))
+    return {"body": body, "meeting_ids": ids}
+
+
+# --- meeting agenda (pk_asil_tweb.htm) --------------------------------------------------
+
+_CAPTION_RE = re.compile(
+    r"Kokouksen tiedot:\s*(?P<body>.+?),\s*(?P<doctype>Pöytäkirja|Esityslista)\s+"
+    r"(?P<date>\d{1,2}\.\d{1,2}\.\d{4})",
+    re.S,
+)
+_ITEM_ROW_RE = re.compile(
+    r'<tr class="data\d">\s*<td class="data"\s*>(?P<ordinal>.*?)</td>\s*'
+    r'<td class="data"\s*><a\s+href="[^"]*fileshow\?doctype=3&(?:amp;)?docid=(?P<docid>\d+)[^"]*"[^>]*>'
+    r'(?P<title>.*?)</a>(?P<rest>.*?)</td>\s*<td class="data"\s*>(?P<attn>.*?)</td>',
+    re.S | re.I,
+)
+_ATTN_LINK_RE = re.compile(r"pk_attn_tweb\.htm\?id=(\d+)", re.I)
+
+
+def _iso_date(fi: str) -> str:
+    d, m, y = fi.split(".")
+    return f"{y}-{int(m):02d}-{int(d):02d}"
+
+
+def _dedupe_body(name: str) -> str:
+    """"Kaupunginvaltuusto Kaupunginvaltuusto" → "Kaupunginvaltuusto"; the caption prints
+    Toimielin and Kokous back to back, and for the regular meetings they are the same words.
+    "Kaupunginvaltuusto Kaupunginvaltuusto TS" keeps its suffix: the meeting name differs."""
+    words = name.split()
+    for n in range(1, len(words) // 2 + 1):
+        if words[:n] == words[n : 2 * n] and len(words) == 2 * n:
+            return " ".join(words[:n])
+    return name
+
+
+def parse_meeting(muni: Municipality, page: str) -> dict:
+    page = html.unescape(page)
+    meta = _CAPTION_RE.search(page)
+    items = []
+    for m in _ITEM_ROW_RE.finditer(page):
+        ordinal = dynasty.to_text(m.group("ordinal")).strip()
+        if not ordinal:
+            continue  # kansilehti, muutoksenhakuohjeet: not agenda items
+        item = {
+            "id": m.group("docid"),
+            "ordinal": ordinal,
+            "title": re.sub(r"\s+", " ", dynasty.to_text(m.group("title"))).strip(),
+        }
+        attn = _ATTN_LINK_RE.search(m.group("attn"))
+        if attn:
+            item["attachments_url"] = script_url(muni, "pk_attn_tweb.htm", id=attn.group(1))
+        items.append(item)
+    body = re.sub(r"\s+", " ", meta.group("body")).strip() if meta else None
+    return {
+        "title": re.sub(r"\s+", " ", meta.group(0)).strip() if meta else None,
+        "body": _dedupe_body(body) if body else None,
+        "doctype": meta.group("doctype") if meta else None,
+        "date": _iso_date(meta.group("date")) if meta else None,
+        "items": items,
+    }
+
+
+# --- attachments (pk_attn_tweb.htm) -----------------------------------------------------
+
+_ATTACHMENT_RE = re.compile(
+    r'<a\s+href="[^"]*fileshow\?doctype=3&(?:amp;)?docid=(\d+)(?:&(?:amp;)?version=(\d+))?"[^>]*>(.*?)</a>',
+    re.S | re.I,
+)
+
+
+def parse_attachments(muni: Municipality, page: str) -> list[dict]:
+    out = []
+    for docid, version, title in _ATTACHMENT_RE.findall(page):
+        out.append({
+            "group": "liitteet",
+            "prefix": None,
+            "title": re.sub(r"\s+", " ", dynasty.to_text(html.unescape(title))).strip(),
+            "href": file_url(muni, docid, version or None),
+            "size": None,
+        })
+    return out
+
+
+# --- item document ----------------------------------------------------------------------
+
+
+def item_text(data: bytes) -> str:
+    """Plain text of an item document, PDF or HTML, normalised for the text parsers."""
+    if data[:5] == b"%PDF-":
+        text = pdf_text(data)
+    else:
+        m = re.search(rb"""charset=["']?\s*([A-Za-z0-9_-]+)""", data[:2048], re.I)
+        encoding = m.group(1).decode("ascii", "ignore") if m else "utf-8"
+        text = dynasty.to_text(data.decode(encoding, errors="replace"))
+    text = text.replace("\f", "\n")
+    # `pdftotext` keeps the justified layout's soft hyphens: "takauk-\nsen" is one word.
+    text = re.sub(r"(?<=\w)-\n[ \t]*(?=[a-zåäö])", "", text)
+    return text
+
+
+# One block per handling stage. The header is the body and the meeting that handled the item:
+# "Kaupunginhallitus 24.8.2026 § 6", "Kaupunginvaltuusto 21.9.2026 § 5".
+_STAGE_RE = re.compile(
+    r"^[ \t]*(?P<body>[A-ZÅÄÖ][^\n§]{2,80}?)[ \t]+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})[ \t]+§[ \t]*(?P<n>\d+)[ \t]*$",
+    re.M,
+)
+
+# Section labels at the start of a line, either alone on it or followed by a colon. The
+# `<Role> esitys:` form is Vantaa's päätösehdotus ("Kaupunginjohtajan esitys:",
+# "Kaupunginhallituksen esitys:"); the colon is required there so a sentence that happens to
+# open with "esitys" is not a label. Swedish for the Swedish-language bodies.
+_LABELS: list[tuple[str, str | None]] = [
+    (r"(?:[A-ZÅÄÖa-zåäö][\wåäö-]+ ){1,2}esitys:", "paatosehdotus"),
+    (r"(?:[A-ZÅÄÖa-zåäö][\wåäö-]+ ){1,2}förslag:", "paatosehdotus"),
+    (r"Käsittely:?", "kasittely"),
+    (r"Behandling:?", "kasittely"),
+    (r"Päätös:?", "paatos"),
+    (r"Beslut:?", "paatos"),
+    (r"Liitteet:?", "liitteet"),
+    (r"Liite:?", "liitteet"),
+    (r"Bilagor:?", "liitteet"),
+    (r"Oheismateriaali:?", "oheismateriaali"),
+    (r"Tiedoksi:?", "tiedoksi"),
+    (r"Täytäntöönpano:?", "taytantoonpano"),
+    (r"Esittelijä:?", "esittelija"),
+    (r"Valmistelijat?:?", "valmistelija"),
+    (r"Muutoksenhakuohje:?", None),
+    (r"Lisätiedot:?", None),
+]
+_LABEL_RE = re.compile(
+    r"^[ \t]*(?P<label>" + "|".join(f"(?:{p})" for p, _ in _LABELS) + r")(?=[ \t]*$|[ \t]*:|:)",
+    re.M,
+)
+_LABEL_KEYS = [(re.compile(rf"^{p}$"), key) for p, key in _LABELS]
+_SV_LABELS = {"Behandling", "Beslut", "Bilagor", "förslag"}
+
+
+def _label_key(label: str) -> str | None:
+    for rx, key in _LABEL_KEYS:
+        if rx.match(label):
+            return key
+    return None
+
+
+def _sections(block: str) -> tuple[dict[str, str], int, bool]:
+    """`(sections, paatos label count, swedish)` for one stage's text. Last label wins, as in
+    `parse.parse_sections`; attachment lists concatenate."""
+    marks = [(m.start(), m.end(), m.group("label")) for m in _LABEL_RE.finditer(block)]
+    sections: dict[str, str] = {}
+    paatos_labels = 0
+    swedish = False
+    for i, (_, end, label) in enumerate(marks):
+        key = _label_key(label)
+        if any(sv in label for sv in _SV_LABELS):
+            swedish = True
+        if key == "paatos":
+            paatos_labels += 1
+        stop = marks[i + 1][0] if i + 1 < len(marks) else len(block)
+        body = re.sub(r"\s+", " ", block[end:stop]).strip(" :.")
+        if not key or not body:
+            continue
+        if key in ("liitteet", "oheismateriaali") and key in sections:
+            sections[key] = f"{sections[key]}\n{body}"
+        else:
+            sections[key] = body
+    return sections, paatos_labels, swedish
+
+
+# "Äänestyksessä annettiin 13 jaa-ääntä (Karinen, Tammi, … ja Tuomainen) ja 2 ei-ääntä
+# (Roininen, Niikko)." / "annettiin 53 jaa-ääntä, 12 ei-ääntä ja yksi tyhjä-ääni".
+_NUMBER_WORDS = {
+    "yksi": 1, "kaksi": 2, "kolme": 3, "neljä": 4, "viisi": 5,
+    "kuusi": 6, "seitsemän": 7, "kahdeksan": 8, "yhdeksän": 9, "kymmenen": 10,
+}
+_COUNT = r"(\d+|yksi|kaksi|kolme|neljä|viisi|kuusi|seitsemän|kahdeksan|yhdeksän|kymmenen)"
+_INLINE_VOTE_RE = re.compile(
+    rf"annettiin\s+{_COUNT}\s+jaa-?\s*ään\w*(?:\s*\(([^)]*)\))?"
+    rf"(?:\s*,\s*|\s+ja\s+){_COUNT}\s+ei-?\s*ään\w*(?:\s*\(([^)]*)\))?"
+    rf"(?:(?:\s*,\s*|\s+ja\s+){_COUNT}\s+tyhj\w*(?:-?\s*ään\w*)?(?:\s*\(([^)]*)\))?)?",
+    re.I,
+)
+
+
+def _count(word: str) -> int:
+    return int(word) if word.isdigit() else _NUMBER_WORDS[word.lower()]
+
+
+def _names(chunk: str | None) -> list[str]:
+    if not chunk:
+        return []
+    names = []
+    for part in re.split(r",|\s+ja\s+", chunk):
+        name = re.sub(r"\s+", " ", part).strip(" .;:")
+        if name:
+            names.append(name)
+    return names
+
+
+def parse_inline_votes(text: str) -> list[dict]:
+    """Roll calls minuted in the text: counts always, voters (by surname) when the clerk
+    listed them. A vote without voters is a tally, not a roll call; `crawl` replaces it with
+    the Äänestysraportti's names where one is attached."""
+    votes = []
+    for m in _INLINE_VOTE_RE.finditer(text):
+        jaa_n, jaa_names, ei_n, ei_names, tyhja_n, tyhja_names = m.groups()
+        votes.append({
+            "jaa": _names(jaa_names),
+            "ei": _names(ei_names),
+            "tyhja": _names(tyhja_names),
+            "totals": {
+                "jaa": _count(jaa_n),
+                "ei": _count(ei_n),
+                "tyhja": _count(tyhja_n) if tyhja_n else 0,
+            },
+        })
+    return votes
+
+
+def _own_stage(text: str, meeting: dict) -> tuple[str, str]:
+    """`(preamble, own block)`: the text before the first stage header, and the block of the
+    stage this meeting minuted — the last header dated like the meeting, else the last header
+    at all, else the whole text (a `Kokouksen laillisuus` item has no stages)."""
+    headers = list(_STAGE_RE.finditer(text))
+    if not headers:
+        return "", text
+    preamble = text[: headers[0].start()]
+    date = meeting.get("date")
+    own = None
+    for h in headers:
+        if date and _iso_date(h.group("date")) == date:
+            own = h
+    own = own or headers[-1]
+    index = headers.index(own)
+    end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
+    return preamble, text[own.end():end]
+
+
+def parse_item(text: str, meeting: dict, attachments: list[dict] | None) -> dict:
+    """The same dict `parse.parse_item` builds from a Dynasty page, from a KTweb item text.
+
+    `attachments` is the parsed attachments page, `[]` when the agenda listed none, or None
+    when the page was not available (an offline reparse without it in cache) — the caller
+    then keeps the list an earlier crawl stored.
+    """
+    preamble, own = _own_stage(text, meeting)
+    sections, paatos_labels, swedish = _sections(own)
+    background = re.sub(r"\s+", " ", preamble).strip()
+    if background and "selostus" not in sections:
+        sections["selostus"] = background
+    votes = parse_inline_votes(own) or dynasty.parse_votes(own)
+    kasittely = sections.get("kasittely")
+    return {
+        "title": None,
+        "decision": sections.get("paatos"),
+        "sections": sections,
+        "votes": votes,
+        "directions": dynasty.parse_directions(own, votes, kasittely),
+        "proposals": dynasty.parse_proposals(kasittely),
+        "attachments": attachments,
+        "lang": "sv" if swedish and "Päätös" not in own else "fi",
+        "text_encoding": "ok",
+        "paatos_labels": paatos_labels,
+        "text": own,
+        # The report names every voter in full; the text names them by surname or not at all.
+        "prefer_attachment_votes": True,
+    }
+
+
+# --- engine ------------------------------------------------------------------------------
+
+
+class Engine:
+    """The crawl-facing interface; `crawl.engine_for` returns one per municipality."""
+
+    def bodies(self, muni: Municipality, fetcher) -> list[dict]:
+        bodies = parse_bodies(fetcher.get(script_url(muni, "pk_tek_tweb.htm")))
+        since, until = self._window(muni)
+        for b in bodies:
+            b["url"] = meetings_url(muni, b["id"], since, until)
+        return bodies
+
+    @staticmethod
+    def _window(muni: Municipality) -> tuple[str, str]:
+        since = min((t.start for t in muni.terms), default="2000-01-01")
+        until = f"{date.today().year}-12-31"
+        return since, until
+
+    def body_page(self, muni: Municipality, fetcher, body_id: str) -> dict:
+        since, until = self._window(muni)
+        return parse_body_page(fetcher.get(meetings_url(muni, body_id, since, until)))
+
+    def meeting(self, muni: Municipality, fetcher, meeting_id: str) -> dict:
+        url = script_url(muni, "pk_asil_tweb.htm", bid=meeting_id)
+        meeting = parse_meeting(muni, fetcher.get(url))
+        meeting["url"] = url
+        return meeting
+
+    def item_url(self, muni: Municipality, item: dict) -> str:
+        return file_url(muni, item["id"])
+
+    def item_sources(self, muni: Municipality, item: dict, read_text, read_bytes) -> dict | None:
+        """The item document's bytes plus, where the agenda listed attachments, that page.
+        None when the document itself is unavailable; a missing attachments page is `None`
+        inside the dict, which `parse_item` passes through as "keep the stored list"."""
+        data = read_bytes(self.item_url(muni, item))
+        if data is None:
+            return None
+        attn_url = item.get("attachments_url")
+        attn = read_text(attn_url) if attn_url else ""
+        return {"document": data, "attachments_page": attn}
+
+    def parse_item(self, muni: Municipality, sources: dict, meeting: dict) -> dict:
+        page = sources["attachments_page"]
+        attachments = None if page is None else parse_attachments(muni, page)
+        return parse_item(item_text(sources["document"]), meeting, attachments)
