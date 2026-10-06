@@ -10,9 +10,14 @@ from __future__ import annotations
 import re
 
 
+# Acute and grave accents the candidate file drops but the minutes keep ("Limnéll" / "Limnell").
+# ä, ö and å are letters of their own in Finnish and Swedish and are left alone.
+_ACCENTS = str.maketrans("éèêëáàâóòôúùûíìîç", "eeeeaaaooouuuiiic")
+
+
 def normalize(name: str) -> str:
     # Drop periods so a middle initial matches with or without it ("Sinisalo Pekka M." == "…M").
-    return re.sub(r"\s+", " ", name.replace(".", "")).strip().lower()
+    return re.sub(r"\s+", " ", name.replace(".", "")).strip().lower().translate(_ACCENTS)
 
 
 def genitive_candidates(name: str) -> list[str]:
@@ -60,10 +65,16 @@ class Roster:
             reversed_name = " ".join(reversed(tokens))
             if reversed_name in self._by_name:
                 return self._by_name[reversed_name]
-        # A trailing middle initial the candidate file omits: "Särkijärvi Jouni J" (Espoo's
-        # äänestyslista) is roster "Särkijärvi Jouni". Only a lone letter is dropped, so two
-        # people who differ by a full middle name stay distinct.
-        if len(tokens) == 3 and len(tokens[-1]) == 1:
+        # A trailing middle name the candidate file omits: "Särkijärvi Jouni J", "Jama Mohamed
+        # Ali", "Sistonen Markku Markku" (Espoo's äänestyslista) are roster "Särkijärvi Jouni",
+        # "Jama Mohamed", "Sistonen Markku". The exact form was tried first, so a roster that
+        # lists both "Virtanen Mika" and "Virtanen Mika Petteri" still tells them apart.
+        if len(tokens) == 3:
+            # "Nina af Hällström" (first name first, two-word surname) is roster
+            # "af Hällström Nina".
+            rotated = " ".join(tokens[1:] + tokens[:1])
+            if rotated in self._by_name:
+                return self._by_name[rotated]
             return self.party(" ".join(tokens[:-1]))
         return None
 
