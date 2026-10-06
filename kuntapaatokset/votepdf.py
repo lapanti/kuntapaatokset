@@ -101,6 +101,9 @@ _VOTER_RE = re.compile(
     r"^\s*(?P<name>\S.*?)\s+(?P<outcome>Jaa|Ei|Tyhjä)(?:\s+\(.*)?\s*$", re.M
 )
 _PAREN_RE = re.compile(r"\s*\(.*$")
+# A voter whose outcome wraps past a page footer: "Vuornos Henrik      1 / 2jatketaan)" then
+# "    Jaa (asian käsittelyä" on the next line. The footer and label tail are not the name.
+_PAGE_MARK_RE = re.compile(r"\s+\d+\s*/\s*\d+.*$")
 _OUTCOME_KEY = {"Jaa": "jaa", "Ei": "ei", "Tyhjä": "tyhja"}
 
 
@@ -331,7 +334,8 @@ def parse_vote_pdf(text: str) -> list[dict]:
 
         vote: dict = {"jaa": [], "ei": [], "tyhja": [], "source": "aanestyslista"}
         for m in _VOTER_RE.finditer(voters):
-            name = re.sub(r"\s+", " ", _PAREN_RE.sub("", m.group("name"))).strip()
+            name = _PAGE_MARK_RE.sub("", _PAREN_RE.sub("", m.group("name")))
+            name = re.sub(r"\s+", " ", name).strip()
             if name:
                 vote[_OUTCOME_KEY[m.group("outcome")]].append(name)
         totals = {}
