@@ -37,10 +37,12 @@ import subprocess
 # Attachment titles seen so far: "Äänestyslista § 85", "Äänestyslistat § 118",
 # "Äänestysraportti § 84", "Äänestyslista § 85 Saarentaus", "Äänestys § 74 Jama",
 # "Kaupunginhallitus 25.11.2024 äänestyslista § 299". The word boundary after "Äänestys"
-# keeps out "Äänestysalueet 2027" and "Äänestystiedot …", which are not roll calls.
-# Vantaa puts the section first: "§ 6 äänestykset", "§ 15 äänestysraportti".
+# keeps out "Äänestysalueet 2027". Vantaa puts the section first: "§ 6 äänestykset",
+# "§ 15 äänestysraportti". Länsi-Uusimaa titles every report "Äänestystiedot: <item title>";
+# Espoo uses that title once, for a jaosto's earlier roll call, which `report_meeting_date`
+# lets the crawler tell apart from this meeting's vote.
 VOTE_ATTACHMENT_RE = re.compile(
-    r"^Äänestys(?:lista|listat|raportti|tulosraportti)?\b"
+    r"^Äänestys(?:lista|listat|raportti|tulosraportti|tiedot)?\b"
     r"|äänestys(?:lista|listat|raportti|tulosraportti)\b|\bäänestykset\b",
     re.I,
 )
@@ -75,10 +77,15 @@ def _header_labels(line: str) -> tuple[str, str] | None:
     if jaa is None or ei is None:
         return None
     return (_JAA_WORD.sub("", jaa).strip(" ,:."), _EI_WORD.sub("", ei).strip(" ,:."))
+# Länsi-Uusimaa's reports print no order header. Each option carries its meaning in
+# parentheses instead, in the totals and on every voter line:
+#     Ei (toivomus hyväksytään)        62
+#     Jaa (toivomusta ei hyväksytä)    6
+# So a total may carry a `(label)`, and that label is the side's meaning when no header is found.
 _TOTAL_RE = {
-    "jaa": re.compile(r"^\s*Jaa\s+(\d+)\s*$", re.M),
-    "ei": re.compile(r"^\s*Ei\s+(\d+)\s*$", re.M),
-    "tyhja": re.compile(r"^\s*Tyhjä\s+(\d+)\s*$", re.M),
+    "jaa": re.compile(r"^\s*Jaa(?:\s+\((?P<label>[^()\n]*)\))?\s+(?P<n>\d+)\s*$", re.M),
+    "ei": re.compile(r"^\s*Ei(?:\s+\((?P<label>[^()\n]*)\))?\s+(?P<n>\d+)\s*$", re.M),
+    "tyhja": re.compile(r"^\s*Tyhjä\s+(?P<n>\d+)\s*$", re.M),
 }
 _VOTERS_START = "Äänet äänestäjittäin"
 # A voter line: name, whitespace, the outcome, end of line. Names may contain a lower-case
@@ -87,13 +94,29 @@ _VOTERS_START = "Äänet äänestäjittäin"
 # one wraps, leaving "Hellström Martti (Guzenina Jaa" with a single space before the outcome
 # and "Maria)" alone on the next line. The parenthetical is dropped from the name; the
 # continuation line matches nothing. "Limnéll Jarno    (Ei äänestänyt)" is not a vote.
-_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?)\s+(?P<outcome>Jaa|Ei|Tyhjä)\s*$", re.M)
+# Länsi-Uusimaa follows the outcome with its label, "Kajava Henna   Jaa (toivomusta ei
+# hyväksytä)", which may wrap or share its line with the page number ("Ei (toivomus    1/ 2"),
+# so anything from an opening parenthesis on is allowed after the outcome.
+_VOTER_RE = re.compile(
+    r"^\s*(?P<name>\S.*?)\s+(?P<outcome>Jaa|Ei|Tyhjä)(?:\s+\(.*)?\s*$", re.M
+)
 _PAREN_RE = re.compile(r"\s*\(.*$")
 _OUTCOME_KEY = {"Jaa": "jaa", "Ei": "ei", "Tyhjä": "tyhja"}
 
 
 def is_vote_attachment(title: str | None) -> bool:
     return bool(title and VOTE_ATTACHMENT_RE.search(title.strip()))
+
+
+# The Cloudmeeting report names the session it was recorded in:
+# "Kokous      Aluevaltuusto 28.04.2026". Vantaa's `Vote name:` report has no such line.
+_REPORT_MEETING_RE = re.compile(r"^\s*Kokous\s+\S.*?\b(\d{1,2}\.\d{1,2}\.\d{4})\s*$", re.M)
+
+
+def report_meeting_date(text: str) -> str | None:
+    """The `d.m.yyyy` date of the session a Cloudmeeting report was recorded in, if stated."""
+    m = _REPORT_MEETING_RE.search(text)
+    return m.group(1) if m else None
 
 
 def pdf_text(data: bytes) -> str:
@@ -312,25 +335,41 @@ def parse_vote_pdf(text: str) -> list[dict]:
             if name:
                 vote[_OUTCOME_KEY[m.group("outcome")]].append(name)
         totals = {}
+        total_lines: dict[str, re.Match] = {}
         for key, rx in _TOTAL_RE.items():
             t = rx.search(head)
             if t:
-                totals[key] = int(t.group(1))
+                totals[key] = int(t.group("n"))
+                total_lines[key] = t
         if {"jaa", "ei"} <= totals.keys():
             totals.setdefault("tyhja", 0)
             vote["totals"] = totals
         if section_label:
             vote["section"] = section_label
 
+        labels = None
+        evidence = None
         if h:
-            jaa_label, ei_label = _header_labels(h.group("line"))
+            labels = _header_labels(h.group("line"))
+            evidence = re.sub(r"\s+", " ", h.group(0)).strip()
+        elif all(total_lines.get(k) and total_lines[k].group("label") for k in ("jaa", "ei")):
+            labels = (
+                total_lines["jaa"].group("label").strip(),
+                total_lines["ei"].group("label").strip(),
+            )
+            # Both labelled totals, in the report's own order, without their counts.
+            lines = sorted((total_lines["jaa"], total_lines["ei"]), key=lambda m: m.start())
+            evidence = " / ".join(
+                re.sub(r"\s+", " ", m.group(0)[: m.start("n") - m.start()]).strip() for m in lines
+            )
+        if labels:
+            jaa_label, ei_label = labels
             jaa_kind = _side_kind(jaa_label)
             ei_kind = _side_kind(ei_label)
             procedural = bool({"jatkokasittely", "evastys"} & {jaa_kind, ei_kind})
             winner = None
             if "totals" in vote and vote["totals"]["jaa"] != vote["totals"]["ei"]:
                 winner = "jaa" if vote["totals"]["jaa"] > vote["totals"]["ei"] else "ei"
-            evidence = re.sub(r"\s+", " ", h.group(0)).strip()
             if section_label:
                 evidence = f"{evidence} ({section_label}, äänestyslista)"
             vote["direction"] = {

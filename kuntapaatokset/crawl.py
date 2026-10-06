@@ -31,7 +31,7 @@ from .parse import (
     parse_meeting,
 )
 from .roster import Roster
-from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text
+from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text, report_meeting_date
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
 
@@ -395,6 +395,18 @@ def _votes_from_attachments(
         if problem:
             unavailable = True
             print(f"  WARNING {item['id']}: äänestyslista {problem}, votes skipped: {a['url']}", file=sys.stderr)
+            continue
+        # The same rule when only the report itself states its session: Espoo attaches a
+        # jaosto's report to the Kh item that decided weeks later. A later date is kept,
+        # because a two-day session records day-two votes under the first day's minutes.
+        recorded = report_meeting_date(text)
+        recorded = iso_date(recorded) if recorded else None
+        if recorded and meeting_date and recorded < meeting_date:
+            print(
+                f"  note {item['id']}: äänestyslista recorded {recorded} predates this meeting "
+                f"({meeting_date}), skipped: {a['title']}",
+                file=sys.stderr,
+            )
             continue
         parsed = parse_vote_pdf(text)
         if not parsed:
