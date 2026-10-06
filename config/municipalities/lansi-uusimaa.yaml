@@ -1,0 +1,40 @@
+slug: lansi-uusimaa
+subdomain: luhva-d10julk
+name: Länsi-Uudenmaan hyvinvointialue
+
+# A wellbeing-services county, not a municipality: its council (aluevaltuusto) is elected in
+# the aluevaalit (AV), and the AV candidate files select its candidates by hyvinvointialue
+# code. Länsi-Uusimaa = 03: Espoo, Hanko, Inkoo, Karkkila, Kauniainen, Kirkkonummi, Lohja,
+# Raasepori, Siuntio, Vihti.
+hva_code: "03"
+
+# Council terms, newest first; see kirkkonummi.yaml for how a meeting is attributed to a term.
+# The first aluevaltuusto sat 2022-03-01 after the January 2022 election; the second, elected
+# with the April 2025 municipal elections, sat 2025-06-01. Meetings of the interim preparatory
+# body before 2022-03-01 get no party attribution.
+terms:
+  - election: AV-2025
+    start: "2025-06-01"
+  - election: AV-2022
+    start: "2022-03-01"
+
+# Only the Finnish bodies are crawled: Aluevaltuusto (id 3) and Aluehallitus (id 4). The
+# Swedish ones (Välfärdsområdesfullmäktige 11, Välfärdsområdesstyrelsen 547) publish the same
+# meetings and would count every roll call twice.
+#
+# Roll calls before 2026 are minuted as prose that names voters by surname only; they are
+# resolved against each meeting's Osallistujat table (see `prosevotes`).
+
+# Manual name->party corrections applied on top of the election-derived roster (they win).
+# Add entries here when `analyze` reports unmatched names.
+# No override, by design: Aavaparta Tiina, Nummelin Petra, Peltoniemi Noora and Taussi Liina
+# vote in the aluevaltuusto but appear in neither the AV-2022 nor the AV-2025 candidate file for
+# hva 03 under any spelling (Espoo's KV files lack the first three too). Their party is not in
+# the record this repo reads, so they stay `tuntematon`.
+roster_overrides: {}
+
+# Misspellings in the surname-only roll calls -> the participant list's spelling.
+surname_aliases:
+  # 10.12.2024 § 5, last round: "Thure-Toivainen"; every other round and every Osallistujat
+  # table has Thure-Toivanen Tiina (kok).
+  "Thure-Toivainen": "Thure-Toivanen"
