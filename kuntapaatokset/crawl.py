@@ -22,7 +22,14 @@ from . import ktweb
 from .config import Municipality
 from .elections import build_roster
 from .http import Fetcher, cache_path
-from .parse import parse_bodies, parse_body_page, parse_initiative, parse_item, parse_meeting
+from .parse import (
+    iso_date,
+    parse_bodies,
+    parse_body_page,
+    parse_initiative,
+    parse_item,
+    parse_meeting,
+)
 from .roster import Roster
 from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text
 
@@ -246,6 +253,20 @@ def apply_item(
             votes = previous
         if votes:
             _carry_text_rationale(votes, text_votes, parsed["directions"])
+            # A named text roll call no report covers (one report per vote and one is missing
+            # or unreadable) is kept rather than dropped. A nameless tally is not: the report
+            # is the roll call there, even where the minutes' count differs from it by one.
+            covered = {(v["totals"]["jaa"], v["totals"]["ei"]) for v in votes if v.get("totals")}
+            for index, tv in enumerate(text_votes):
+                t = tv.get("totals") or {}
+                if (t.get("jaa"), t.get("ei")) in covered or not (tv["jaa"] or tv["ei"]):
+                    continue
+                print(
+                    f"  WARNING {item['id']}: text roll call {t} has no äänestyslista, kept from text",
+                    file=sys.stderr,
+                )
+                tv["text_index"] = index
+                votes.append(tv)
             item["votes"] = votes
     item["proposals"] = _attribute_proposals(parsed["proposals"], roster)
     if re.search(r"aloit", item.get("title") or "", re.I):
@@ -264,7 +285,10 @@ def apply_item(
         if vote.get("source") == "aanestyslista":
             direction = vote.get("direction")
         else:
-            direction = directions[vi - 1] if vi - 1 < len(directions) else None
+            # A text vote keeps the index it had in the text, which is what `directions`
+            # is positional over, also when it sits after report votes in the list.
+            ti = vote.pop("text_index", vi - 1)
+            direction = directions[ti] if ti < len(directions) else None
         if direction:
             vote["direction"] = direction
         else:
@@ -319,12 +343,14 @@ def _carry_text_rationale(
             direction["rationale_source"] = "kasittely"
 
 
-_TITLE_DATE_RE = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
+_TITLE_DATE_RE = re.compile(r"\b\d{1,2}\.\d{1,2}\.\d{4}\b")
 
 
 def _title_date(title: str) -> str | None:
-    m = _TITLE_DATE_RE.search(title or "")
-    return f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}" if m else None
+    """The meeting date an attachment title names, if exactly one date is in it. A title
+    with two dates ("… 4.11.2025 § 6, voimaan 1.1.2026") is ambiguous and names none."""
+    dates = _TITLE_DATE_RE.findall(title or "")
+    return iso_date(dates[0]) if len(dates) == 1 else None
 
 
 def _votes_from_attachments(
@@ -350,6 +376,11 @@ def _votes_from_attachments(
             continue
         titled = _title_date(a["title"])
         if titled and meeting_date and titled != meeting_date:
+            print(
+                f"  note {item['id']}: äänestyslista dated {titled} is not this meeting's "
+                f"({meeting_date}), skipped: {a['title']}",
+                file=sys.stderr,
+            )
             continue
         try:
             data = attachment_bytes(a["url"])
@@ -379,8 +410,15 @@ def _votes_from_attachments(
     return votes, unavailable
 
 
-def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
-    """Crawl one meeting and all its agenda items, attaching party tallies to votes."""
+def crawl_meeting(
+    muni: Municipality, fetcher: Fetcher, meeting_id: str, *, body: str | None = None
+) -> dict:
+    """Crawl one meeting and all its agenda items, attaching party tallies to votes.
+
+    `body` is the body name the meetings list gave, when the caller has it: the file then
+    lands in the folder `crawl_body` checks for resumability, whatever the meeting page
+    calls the session. The meeting's own `body` field still records what its page says.
+    """
     engine = engine_for(muni)
     meeting = engine.meeting(muni, fetcher, meeting_id)
     meeting["id"] = meeting_id
@@ -399,7 +437,7 @@ def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict
             meeting_date=meeting.get("date"),
         )
 
-    body_slug = _slug(meeting.get("body") or "unknown")
+    body_slug = _slug(body or meeting.get("body") or "unknown")
     _write_json(DATA_ROOT / muni.slug / "meetings" / body_slug / f"{meeting_id}.json", meeting)
     return meeting
 
@@ -429,7 +467,7 @@ def crawl_body(
         if out.exists() and not force:
             skipped += 1
             continue
-        meeting = crawl_meeting(muni, fetcher, mid)
+        meeting = crawl_meeting(muni, fetcher, mid, body=info["body"])
         crawled += 1
         vote_items += sum(1 for it in meeting["items"] if it["votes"])
     return {

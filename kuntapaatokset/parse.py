@@ -110,9 +110,14 @@ _META_RE = re.compile(
 )
 
 
-def _iso_date(fi_date: str) -> str:
+def iso_date(fi_date: str) -> str:
+    """`d.m.yyyy` or `dd.mm.yyyy` → `yyyy-mm-dd`. The one converter every engine and the crawl
+    use, so a date read from a title compares equal to one read from a caption."""
     d, m, y = fi_date.split(".")
-    return f"{y}-{m}-{d}"
+    return f"{y}-{int(m):02d}-{int(d):02d}"
+
+
+_iso_date = iso_date
 
 
 def parse_meeting(page: str) -> dict:
