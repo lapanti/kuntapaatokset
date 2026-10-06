@@ -81,12 +81,36 @@ def _header_labels(line: str) -> tuple[str, str] | None:
 # parentheses instead, in the totals and on every voter line:
 #     Ei (toivomus hyväksytään)        62
 #     Jaa (toivomusta ei hyväksytä)    6
-# So a total may carry a `(label)`, and that label is the side's meaning when no header is found.
+# So a total may carry a label, and that label is the side's meaning when no header is found.
+# Its aluehallitus reports also print it bare ("Jaa pohja   10", "Ei Värmälä   5") or wrap a long
+# one past the count ("Ei (palautetaan   6" / "valmisteluun)"). "Ei äänestänyt   0" (abstained
+# from voting) is a count of its own, never the EI total.
+_TOTAL_SHAPES = (
+    r"^[ \t\f]*{w}[ \t]+\((?P<label>[^()\n]*)\)[ \t]+(?P<n>\d+)[ \t]*$",
+    r"^[ \t\f]*{w}[ \t]+\((?P<label>[^()\n]*?)[ \t]+(?P<n>\d+)[ \t]*\n[ \t]*(?P<wrap>[^()\n]*)\)[ \t]*$",
+    r"^[ \t\f]*{w}[ \t]+(?P<n>\d+)[ \t]*$",
+    r"^[ \t\f]*{w}[ \t]+(?!äänestänyt\b)(?P<label>[^\d\s(][^\n]*?)[ \t]{{2,}}(?P<n>\d+)[ \t]*$",
+)
 _TOTAL_RE = {
-    "jaa": re.compile(r"^\s*Jaa(?:\s+\((?P<label>[^()\n]*)\))?\s+(?P<n>\d+)\s*$", re.M),
-    "ei": re.compile(r"^\s*Ei(?:\s+\((?P<label>[^()\n]*)\))?\s+(?P<n>\d+)\s*$", re.M),
-    "tyhja": re.compile(r"^\s*Tyhjä\s+(?P<n>\d+)\s*$", re.M),
+    key: [re.compile(shape.format(w=word), re.M) for shape in _TOTAL_SHAPES]
+    for key, word in (("jaa", "Jaa"), ("ei", "Ei"), ("tyhja", "Tyhjä"))
 }
+
+
+def _find_total(head: str, key: str) -> tuple[int, str | None, str, int] | None:
+    """`(count, label or None, the line(s) as printed without the count, position)` for one
+    option."""
+    found = [m for rx in _TOTAL_RE[key] if (m := rx.search(head))]
+    if not found:
+        return None
+    m = min(found, key=lambda m: m.start())
+    groups = m.groupdict()
+    label = groups.get("label")
+    if groups.get("wrap"):
+        label = f"{label} {groups['wrap']}"
+    label = re.sub(r"\s+", " ", label).strip() if label else None
+    printed = re.sub(r"\s+", " ", head[m.start():m.start("n")] + head[m.end("n"):m.end()]).strip()
+    return int(m.group("n")), label, printed, m.start()
 _VOTERS_START = "Äänet äänestäjittäin"
 # A voter line: name, whitespace, the outcome, end of line. Names may contain a lower-case
 # particle ("af Hällström Nina") or an initial ("Särkijärvi Jouni J."). A substitute is written
@@ -339,11 +363,11 @@ def parse_vote_pdf(text: str) -> list[dict]:
             if name:
                 vote[_OUTCOME_KEY[m.group("outcome")]].append(name)
         totals = {}
-        total_lines: dict[str, re.Match] = {}
-        for key, rx in _TOTAL_RE.items():
-            t = rx.search(head)
+        total_lines: dict[str, tuple[int, str | None, str, int]] = {}
+        for key in _TOTAL_RE:
+            t = _find_total(head, key)
             if t:
-                totals[key] = int(t.group("n"))
+                totals[key] = t[0]
                 total_lines[key] = t
         if {"jaa", "ei"} <= totals.keys():
             totals.setdefault("tyhja", 0)
@@ -356,16 +380,11 @@ def parse_vote_pdf(text: str) -> list[dict]:
         if h:
             labels = _header_labels(h.group("line"))
             evidence = re.sub(r"\s+", " ", h.group(0)).strip()
-        elif all(total_lines.get(k) and total_lines[k].group("label") for k in ("jaa", "ei")):
-            labels = (
-                total_lines["jaa"].group("label").strip(),
-                total_lines["ei"].group("label").strip(),
-            )
+        elif all(total_lines.get(k) and total_lines[k][1] for k in ("jaa", "ei")):
+            labels = (total_lines["jaa"][1], total_lines["ei"][1])
             # Both labelled totals, in the report's own order, without their counts.
-            lines = sorted((total_lines["jaa"], total_lines["ei"]), key=lambda m: m.start())
-            evidence = " / ".join(
-                re.sub(r"\s+", " ", m.group(0)[: m.start("n") - m.start()]).strip() for m in lines
-            )
+            lines = sorted((total_lines["jaa"], total_lines["ei"]), key=lambda t: t[3])
+            evidence = " / ".join(t[2] for t in lines)
         if labels:
             jaa_label, ei_label = labels
             jaa_kind = _side_kind(jaa_label)
