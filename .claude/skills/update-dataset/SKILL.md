@@ -56,11 +56,21 @@ tallies are attached to each meeting at crawl time using the rosters on disk.
   county, whose terms are `AV-<year>`), and `terms`; then `roster` + `bodies`.
   Espoo is the second one (`-m espoo`; Valtuusto id 1, Kaupunginhallitus id 182). Vantaa is the
   third and the first on KTweb (`-m vantaa`; Kaupunginvaltuusto id 55038, Kaupunginhallitus id
-  55015). Another portal family needs a new engine module, see `README.md`.
+  55015). Länsi-Uudenmaan hyvinvointialue is the first county (`-m lansi-uusimaa`, `hva_code: "03"`,
+  AV terms; Aluevaltuusto id 3, Aluehallitus id 4; never the Swedish mirror bodies 11 and 547).
+  Another portal family needs a new engine module, see `README.md`.
+- **Surname-only prose roll calls** (Länsi-Uusimaa before 2026): "JAA-äänen antoivat … Ahjoniemi,
+  Aittakumpu …". `prosevotes` reads them and resolves each surname against the meeting page's
+  Osallistujat table, never the roster. Such votes carry `named_by: surname`, `as_written` and
+  `unresolved`; an unresolved surname counts as `tuntematon`. Check the `note … unresolved
+  surnames` lines after a crawl.
 - **Äänestyslista PDFs** (Espoo): the item text has no named roll call, only an "Äänestyslista §
   N" attachment. The crawl reads it with `pdftotext` (`apt install poppler-utils`); without it the
   crawl raises. Such votes carry `source: aanestyslista`, an `attachment` URL and a `direction`
   from the PDF's own "Jaa: … / Ei: …" header. `reparse` reuses the cached `.bin` PDFs.
+  Länsi-Uusimaa's "Äänestystiedot: …" reports have no header; their labelled totals ("Ei (toivomus
+  hyväksytään)") give the direction instead. A report whose own "Kokous" date precedes the meeting
+  is skipped as an earlier stage's roll call.
 
 ## Verification (after any crawl, before trusting a report)
 

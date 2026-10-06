@@ -79,6 +79,20 @@ round, so it is the direction source instead of the item text: Espoo's tally pro
 number is JAA, and the attachment list is not in vote order. `winner` for these votes is the side
 with more votes in the report's own tally.
 
+Länsi-Uusimaa's "Äänestystiedot" reports print no such header. Each option carries its meaning
+in parentheses instead, `Ei (toivomus hyväksytään)` / `Jaa (toivomusta ei hyväksytä)`, and those
+labelled totals are the direction source.
+
+Its earlier minutes (2022 to early 2026) write each round as prose: two "Niiden, jotka
+kannattivat …, tuli äänestää ”JAA”/”EI”" sentences, a "Suoritetussa äänestyksessä … sai N
+JAA-ääntä" tally, then "JAA-äänen antoivat <surnames>". `prosevotes` reads each round from its
+own text segment and takes the direction only from the one JAA and one EI sentence inside it. A
+negated side keeps its negation in the label ("eivät kannattaneet toivomuksen hyväksymistä"),
+because dropping it would invert the side. Where the tally names a different proposer than the
+order sentence, the order stands, `direction.conflict` quotes the tally and the vote is `suspect`.
+The surnames resolve to full names against the meeting's own Osallistujat table, never against
+the candidate roster; a surname that is absent or shared stays as written under `unresolved`.
+
 An order is paired with the vote it governs through the **tally sentence** that follows it
 ("Äänestyksessä annettiin 41 JAA ääntä ja 10 EI ääntä"), because `parse_votes` built that vote's
 `totals` from the same sentence. Both sequences run in document order, so the pairing walks them
