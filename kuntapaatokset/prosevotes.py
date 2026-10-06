@@ -30,8 +30,9 @@ import re
 
 from .roster import normalize
 
-MARKER_RE = re.compile(r"JAA-äänen\s+antoivat", re.I)
-_EI_MARK_RE = re.compile(r"\s*EI-äänen\s+antoivat\b", re.I)
+# Singular with one voter: "JAA-äänen antoi jäsen Pajuoja", "sai 1 JAA-äänen".
+MARKER_RE = re.compile(r"JAA-äänen\s+antoi(?:vat)?\b", re.I)
+_EI_MARK_RE = re.compile(r"\s*EI-äänen\s+antoi(?:vat)?\b", re.I)
 
 _NUMBER_WORDS = {
     "yksi": 1, "kaksi": 2, "kolme": 3, "neljä": 4, "viisi": 5, "kuusi": 6, "seitsemän": 7,
@@ -49,7 +50,7 @@ _TYHJA_MARK_RE = re.compile(rf"\s*Tyhjää\s+äänesti(?:vät)?\b(?!\s+{_COUNT}\
 # the next letter is lower case.
 # A first-name initial ("V. Laakso", "M. Laakso") is not a sentence end either.
 _LIST_END_RE = re.compile(
-    r"(?<![\s,][A-ZÅÄÖ])\.\s+(?=[A-ZÅÄÖ])|\.\s*$|\s+(?=EI-äänen\s+antoivat)|\s+(?=[Tt]yhjää\s+äänest)|\s+(?=Koska\b)"
+    r"(?<![\s,][A-ZÅÄÖ])\.\s+(?=[A-ZÅÄÖ])|\.\s*$|\s+(?=EI-äänen\s+antoi)|\s+(?=[Tt]yhjää\s+äänest)|\s+(?=Koska\b)"
 )
 
 # Role words before a name: "puheenjohtaja", "1. varapuheenjohtaja", "1.varapuheejohtaja"
@@ -72,8 +73,8 @@ _ORDER_RE = re.compile(
 # "sai EI-14 ääntä". A tally without the JAA/EI words ("sai 71 ääntä") is not read: mapping its
 # counts to sides by label would be a guess.
 _TALLY_RE = re.compile(
-    r"Suoritetussa\s+äänestyksessä\s+(?P<a>.{3,220}?)\s+sai\s+(?P<jaa>\d+)\s+JAA-ääntä\s+ja\s+"
-    r"(?P<b>.{3,220}?)\s+(?:sai\s+)?(?:EI-\s*(?P<ei1>\d+)\s+ääntä|(?P<ei2>\d+)\s+EI-ääntä)",
+    r"Suoritetussa\s+äänestyksessä\s+(?P<a>.{3,220}?)\s+sai\s+(?P<jaa>\d+)\s+JAA-ään(?:tä|en)\s+ja\s+"
+    r"(?P<b>.{3,220}?)\s+(?:sai\s+)?(?:EI-\s*(?P<ei1>\d+)\s+ään(?:tä|en)|(?P<ei2>\d+)\s+EI-ään(?:tä|en))",
     re.S,
 )
 _TYHJA_TOTAL_RE = re.compile(
@@ -180,7 +181,11 @@ def _direction(segment, tally, vote, rationale_re, side_kind) -> dict | None:
     if tally and tally.start() < max(jo.end(), eo.end()):
         return None  # the tally must follow the order it counts
     jaa_label, ei_label = _label(jo), _label(eo)
-    jaa_kind, ei_kind = side_kind(jaa_label), side_kind(ei_label)
+    # A negated side ("eivät kannattaneet X:n muutosehdotusta") is the rejection of X, not X:
+    # its label matches X's markers, so `side_kind` would give it X's kind and invert the round.
+    # It stays `other`; the label keeps the negation for a reader.
+    jaa_kind = "other" if jo.group("neg") else side_kind(jaa_label)
+    ei_kind = "other" if eo.group("neg") else side_kind(ei_label)
     procedural = bool({"jatkokasittely", "evastys"} & {jaa_kind, ei_kind})
     rationale = None
     if procedural:
@@ -284,7 +289,7 @@ def _resolve_part(part: str, by_surname, by_full) -> list[str] | None:
 def resolve_surnames(
     vote: dict,
     participants: list[tuple[str, str]] | None,
-    term_participants: list[tuple[str, str]] | None = None,
+    term_participants=None,  # rows, or a zero-argument callable returning them
     aliases: dict[str, str] | None = None,
 ) -> None:
     """Replace the surnames of a `named_by: "surname"` vote with full names, in place.
@@ -306,7 +311,13 @@ def resolve_surnames(
         return
     pool = voting_pool(participants or [])
     by_surname, by_full = _index(pool)
-    term_by_surname, term_by_full = _index(voting_pool(term_participants or []))
+    term_index: list = []
+
+    def term_lookup(part: str) -> list[str] | None:
+        if not term_index:  # built on first use: most votes never need it
+            rows = term_participants() if callable(term_participants) else term_participants
+            term_index.append(_index(voting_pool(rows or [])))
+        return _resolve_part(part, *term_index[0])
     aliases = {normalize(k): v for k, v in (aliases or {}).items()}
     as_written = {k: list(vote[k]) for k in ("jaa", "ei", "tyhja")}
     unresolved: list[str] = []
@@ -328,8 +339,10 @@ def resolve_surnames(
                 continue
             lookup = aliases.get(normalize(part), part)
             full = _resolve_part(lookup, by_surname, by_full) if pool else None
-            if not full and normalize(lookup) not in by_surname:
-                term = _resolve_part(lookup, term_by_surname, term_by_full)
+            # Only alongside the meeting's own list: with no list there is nothing to say who
+            # attended, and a term-wide match would be a guess presented as a resolution.
+            if not full and pool and normalize(lookup) not in by_surname:
+                term = term_lookup(lookup)
                 if term and len(term) == 1:
                     full = term
                     from_term.append((outcome, len(out), part, term[0]))

@@ -140,7 +140,11 @@ def parse_meeting(page: str) -> dict:
     }
 
 
-_PARTICIPANTS_TABLE_RE = re.compile(r"<table class='tbl participants'.*?</table>", re.S)
+# Located by its caption, which both page layouts share: `<table class='tbl participants'>` and
+# the 2026 `<table class='data-part-table'>`.
+_PARTICIPANTS_TABLE_RE = re.compile(
+    r"<table[^>]*>\s*<caption[^>]*>\s*Osallistujat\s*</caption>.*?</table>", re.S
+)
 _PARTICIPANT_ROW_RE = re.compile(
     r"<tr class='trDat[^']*'>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>", re.S
 )
@@ -911,12 +915,16 @@ def parse_item(page: str) -> dict:
     sections = parse_sections(own)
     from . import prosevotes  # imports this module's markers; deferred to avoid a cycle
 
+    votes = parse_votes(own)
+    directions = parse_directions(own, votes, sections.get("kasittely"))
     if prosevotes.has_prose_votes(own):
         # "JAA-äänen antoivat <surnames>" (Länsi-Uusimaa): its own layout and order sentences.
-        votes, directions = prosevotes.parse(own, sections.get("kasittely"))
-    else:
-        votes = parse_votes(own)
-        directions = parse_directions(own, votes, sections.get("kasittely"))
+        # Both parsers run, so a full-name round in the same item is kept rather than dropped.
+        # Their markers do not overlap ("JAA äänestivät" vs "JAA-äänen antoivat", "ne, jotka" vs
+        # "Niiden, jotka"), so neither reads the other's rounds. Prose rounds come first; each
+        # list keeps its own directions aligned.
+        prose_votes, prose_directions = prosevotes.parse(own, sections.get("kasittely"))
+        votes, directions = prose_votes + votes, prose_directions + directions
     return {
         "title": _title(repaired),
         # The body's own decision. Previously reconstructed by splitting on the last standalone

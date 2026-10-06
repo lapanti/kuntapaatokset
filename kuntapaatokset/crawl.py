@@ -286,6 +286,12 @@ def apply_item(
 
     if any(v.get("named_by") == "surname" for v in item["votes"]):
         ctx = (participants() if participants else None) or {}
+        if not ctx.get("meeting"):
+            print(
+                f"  WARNING {item['id']}: surname roll call but no Osallistujat rows on the "
+                f"meeting page; surnames left unresolved",
+                file=sys.stderr,
+            )
         for vote in item["votes"]:
             prosevotes.resolve_surnames(
                 vote, ctx.get("meeting"), ctx.get("term"), ctx.get("aliases")
@@ -478,7 +484,7 @@ def _participants_reader(
         if not memo:
             memo.append({
                 "meeting": engine.participants(muni, meeting, read_cached),
-                "term": term_rows(),
+                "term": term_rows,  # called only when a surname misses the meeting's list
                 "aliases": muni.surname_aliases,
             })
         return memo[0]
@@ -487,7 +493,12 @@ def _participants_reader(
 
 
 def crawl_meeting(
-    muni: Municipality, fetcher: Fetcher, meeting_id: str, *, body: str | None = None
+    muni: Municipality,
+    fetcher: Fetcher,
+    meeting_id: str,
+    *,
+    body: str | None = None,
+    term_memo: dict | None = None,
 ) -> dict:
     """Crawl one meeting and all its agenda items, attaching party tallies to votes.
 
@@ -506,7 +517,11 @@ def crawl_meeting(
         path = cache_path(fetcher.cache_dir, url)
         return path.read_text(encoding="utf-8") if path.exists() else None
 
-    participants = _participants_reader(engine, muni, meeting, read_cached, body_slug, {})
+    # `term_memo` is shared across a body crawl so the term pool is built once, not per meeting.
+    # A live crawl sees only the meetings on disk so far; `reparse` afterwards is canonical.
+    participants = _participants_reader(
+        engine, muni, meeting, read_cached, body_slug, {} if term_memo is None else term_memo
+    )
     for item in meeting["items"]:
         item_url = engine.item_url(muni, item)
         sources = engine.item_sources(muni, item, fetcher.get, fetcher.get_bytes)
@@ -544,12 +559,13 @@ def crawl_body(
         meeting_ids = meeting_ids[:limit]
 
     crawled, skipped, vote_items = 0, 0, 0
+    term_memo: dict = {}
     for mid in meeting_ids:
         out = DATA_ROOT / muni.slug / "meetings" / body_slug / f"{mid}.json"
         if out.exists() and not force:
             skipped += 1
             continue
-        meeting = crawl_meeting(muni, fetcher, mid, body=info["body"])
+        meeting = crawl_meeting(muni, fetcher, mid, body=info["body"], term_memo=term_memo)
         crawled += 1
         vote_items += sum(1 for it in meeting["items"] if it["votes"])
     return {
