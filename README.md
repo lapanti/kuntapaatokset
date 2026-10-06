@@ -133,17 +133,21 @@ given) currently matches none of them, and is listed rather than dropped if it e
 `an external dataset` holds each candidate's vaalikone answers keyed by the vaalit.fi candidacy,
 `election_results.id` = `{kunta|alue}-{year}:{area code}:{candidate number}`. `roster` writes
 `data/<muni>/candidates-<election>.json` alongside each roster with that id per candidate, and
-`persons` writes `data/<muni>/persons.json`: one row per distinct voter per term, resolved with
-the same precedence as party attribution and labelled with how:
+`persons` writes `data/<muni>/persons.json`: one row per distinct voter per term, resolved
+through the very roster party attribution uses (so a name's person is the one its party came
+from) and labelled with how:
 
-| `match` | meaning | joinable |
+| `match` | meaning | candidacy |
 |---|---|---|
-| `own` | the meeting term's own candidate file | yes, unless `ambiguous` |
-| `fallback` | another term's file (serving across a term boundary); the id is that election's candidacy | yes, unless `ambiguous` |
-| `override` | `roster_overrides` gives a party for a spelling variant; no candidacy is recorded | no |
-| `tuntematon` | no match, including surnames left `unresolved` | no |
+| `own` | the meeting term's own candidate file | that file's entry |
+| `fallback` | another term's file (serving across a term boundary) | that election's entry |
+| `override` | `roster_overrides` gives a party for a spelling variant | only via a `candidate_aliases` entry naming the file's spelling, and only of the override's party |
+| `tuntematon` | no match, including surnames left `unresolved` | none |
 
-Vote files stay keyed by name; the table is rebuilt offline from them. Which side a vote was on
+Join on `joinable: true` only: exactly one candidacy with an id. A name with two candidacies is
+`ambiguous` and never joinable. `persons` refuses to run when a term's candidates file is
+missing, rather than emit rows without ids. Vote files stay keyed by name; the table is rebuilt
+offline from them. Which side a vote was on
 still comes only from `votes[].direction`.
 
 ## Querying what parties drive
