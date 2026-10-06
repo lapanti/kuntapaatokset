@@ -386,10 +386,17 @@ _PROPOSAL_KINDS = [
     ("vastaehdotus", r"muutos|vasta|lisäys"),
 ]
 
+# An optional "<role> <Name>n kannattamana " between the verb and the proposal noun. Bounded
+# and free of sentence punctuation so it cannot bridge two sentences.
+_SECONDED = r"(?:[^.:;\n]{0,80}?\bkannattamana\s+)?"
+
 # "…keskustelun aikana jäsen Ari Harinen on jättänyt seuraavan muutosehdotuksen: <text>"
 _PROPOSAL_RE = re.compile(
     rf"(?:jäsen|valtuutettu|Valtuutettu)?\s*({_NAME})\s+"
     r"(?:on\s+|oli\s+)?(?:jättän\w+|tehnyt|teki|jätti|esitti|ehdotti)\s+"
+    # Vantaa minutes the seconder inside the introduction: "teki valtuutettu Tuomelan
+    # kannattamana seuraavan muutosesityksen". The run-up is skipped, never captured.
+    rf"{_SECONDED}"
     r"(?:seuraava\w*\s+)?"
     r"(\w*(?:muutos|vasta|palautus|evästys|pöydällepano|jatkok[aä]sittely|lisäys)\w*)"
     r"\s*:?\s*(.{0,900}?)"
@@ -399,6 +406,7 @@ _PROPOSAL_RE = re.compile(
     rf"(?=\s*(?:Puheenjohtaja|Äänestyk|Äänestys|Ensimmäise|Päätös|$"
     rf"|(?:jäsen\s+|valtuutettu\s+|Valtuutettu\s+)?{_NAME}\s+"
     r"(?:on\s+|oli\s+)?(?:jättän\w+|tehnyt|teki|jätti|esitti|ehdotti)\s+"
+    rf"{_SECONDED}"
     r"(?:seuraava\w*\s+)?\w*(?:muutos|vasta|palautus|evästys|pöydällepano|lisäys)))",
     re.S,
 )
@@ -502,15 +510,20 @@ _SUPPORT = r"(?:kannatta\w*|hyväksyv\w*|puolta\w*)"
 # ("ne, jot ka kannattavat", "ä änestävät"), so the two fixed words tolerate internal whitespace.
 _JOTKA = r"jot\s*ka"
 _AANESTAA = r"[aä]\s*[aä]\s*nest\w*"
+# Kirkkonummi and Espoo write "ne, jotka"; Vantaa writes "he, jotka".
+_NE = r"(?:ne|he),?"
 _ORDER_RE = re.compile(
-    rf"ne,?\s+{_JOTKA}\s+{_SUPPORT}\s+(?P<a>.{{3,170}}?)\s*,?\s*{_AANESTAA}\s+JAA\b"
-    rf".{{0,80}}?ne,?\s+{_JOTKA}\s+{_SUPPORT}\s+(?P<b>.{{3,170}}?)\s*,?\s*{_AANESTAA}\s+EI\b",
+    rf"{_NE}\s+{_JOTKA}\s+{_SUPPORT}\s+(?P<a>.{{3,170}}?)\s*,?\s*{_AANESTAA}\s+JAA\b"
+    rf".{{0,80}}?{_NE}\s+{_JOTKA}\s+{_SUPPORT}\s+(?P<b>.{{3,170}}?)\s*,?\s*{_AANESTAA}\s+EI\b",
     re.I | re.S,
 )
 
 # Only an explicit marker may normalize a side. Anything else stays "other" — never inferred.
 _BASE_PROPOSAL_RE = re.compile(
     r"pohjaehdot|pohjaesit|päätösehdot|esittelijän ehdot|hallituksen ehdot|kaupunginjohtajan ehdot"
+    # Vantaa's orders name the base as "kaupunginjohtajan esitystä" / "kaupunginhallituksen
+    # esitystä" / "kaupunginhallituksen pohjaesitystä".
+    r"|esittelijän esit|hallituksen esit|kaupunginjohtajan esit"
     # Espoo's äänestyslista header abbreviates the base proposal to "Kh" (kaupunginhallituksen
     # ehdotus, in valtuusto) or "Pohja" (in hallitus).
     r"|\bkh\b|\bpohja\b",
@@ -530,7 +543,11 @@ _WINNER_RE = re.compile(r"([^.]{3,120}?)\s+sai\s+enemmän\s+ääniä\s+ja\s+voit
 # "Äänestyksessä annettiin 41 JAA ääntä ja 10 EI ääntä." The tally sentence follows its own
 # order sentence, and `parse_votes` built each vote's `totals` from that same sentence — which
 # makes the tally a content-based join key between an order and the vote it governs.
-_TALLY_RE = re.compile(r"annettiin\s+(\d+)\s*JAA\b.{0,40}?(\d+)\s*EI\b", re.I | re.S)
+# Vantaa's hallitus tallies name the voters in between: "annettiin 13 jaa-ääntä (Karinen, …
+# ja Tuomainen) ja 2 ei-ääntä" — one parenthesised run is skipped before the EI count.
+_TALLY_RE = re.compile(
+    r"annettiin\s+(\d+)\s*JAA\b[^()\d]{0,40}?(?:\([^)]*\)[^()\d]{0,20}?)?(\d+)\s*EI\b", re.I | re.S
+)
 
 # "Vastaehdotuksen kaikkia kohtia ei hyväksytty yksimielisesti, joten puheenjohtaja ilmoitti
 # että jokaisesta kohdasta on äänestettävä erikseen." — the chair states one voting order and
