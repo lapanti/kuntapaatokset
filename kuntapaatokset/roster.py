@@ -60,6 +60,11 @@ class Roster:
             reversed_name = " ".join(reversed(tokens))
             if reversed_name in self._by_name:
                 return self._by_name[reversed_name]
+        # A trailing middle initial the candidate file omits: "Särkijärvi Jouni J" (Espoo's
+        # äänestyslista) is roster "Särkijärvi Jouni". Only a lone letter is dropped, so two
+        # people who differ by a full middle name stay distinct.
+        if len(tokens) == 3 and len(tokens[-1]) == 1:
+            return self.party(" ".join(tokens[:-1]))
         return None
 
     def parties(self) -> set[str]:
