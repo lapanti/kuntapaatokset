@@ -53,6 +53,11 @@ tallies are attached to each meeting at crawl time using the rosters on disk.
   the date its council first sat), then `roster -m <slug>` before crawling that term's meetings.
 - **Add a municipality**: create `config/municipalities/<slug>.yaml` with `subdomain`,
   `municipality_code`, and `terms`; then `roster` + `bodies`. Works for oncloudos/Dynasty portals only.
+  Espoo is the second one (`-m espoo`; Valtuusto id 1, Kaupunginhallitus id 182).
+- **Äänestyslista PDFs** (Espoo): the item text has no named roll call, only an "Äänestyslista §
+  N" attachment. The crawl reads it with `pdftotext` (`apt install poppler-utils`); without it the
+  crawl raises. Such votes carry `source: aanestyslista`, an `attachment` URL and a `direction`
+  from the PDF's own "Jaa: … / Ei: …" header. `reparse` reuses the cached `.bin` PDFs.
 
 ## Verification (after any crawl, before trusting a report)
 

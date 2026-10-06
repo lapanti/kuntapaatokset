@@ -67,8 +67,15 @@ jaa_label / ei_label  the sides as the minutes name them
 jaa_kind  / ei_kind   pohjaehdotus | vastaehdotus | jatkokasittely | evastys | other
 kind                  substantive | procedural_substantive | procedural_plain
 rationale             a procedural move's stated reason, from Käsittely only
-winner                "jaa" | "ei" | null      source  "parsed" | "agent"
+winner                "jaa" | "ei" | null      source  "parsed" | "agent" | "aanestyslista"
 ```
+
+`source: aanestyslista` marks a vote read from an Äänestyslista PDF attachment (Espoo). There
+the report's own header — `Jaa: Kh / Ei: Saarentaus 6.1 / Tyhjä` — is the order for exactly that
+round, so it is the direction source instead of the item text: Espoo's tally prose ("4 äänellä 70
+ääntä vastaan hylkäsi palautusehdotuksen") names the winner's count first and cannot say which
+number is JAA, and the attachment list is not in vote order. `winner` for these votes is the side
+with more votes in the report's own tally.
 
 An order is paired with the vote it governs through the **tally sentence** that follows it
 ("Äänestyksessä annettiin 41 JAA ääntä ja 10 EI ääntä"), because `parse_votes` built that vote's
@@ -137,7 +144,14 @@ printed with every result and carried as `_meta.caller_must`.
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt   # requests + PyYAML (both often already present)
+sudo apt install poppler-utils    # pdftotext, for äänestyslista PDF attachments (Espoo)
 ```
+
+Municipalities are config files under `config/municipalities/` (`kirkkonummi`, `espoo`); pass
+one with `-m <slug>`. Espoo's minutes keep the named roll call in an "Äänestyslista § N" PDF
+attachment rather than in the item text; the crawl reads it with `pdftotext`, and such votes
+carry `source: aanestyslista`, the `attachment` URL, and a `direction` taken from the report's
+own "Jaa: … / Ei: …" header (see `kuntapaatokset/votepdf.py`).
 
 ## Use
 
