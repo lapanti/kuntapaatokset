@@ -1,0 +1,173 @@
+"""Roll calls recorded in an äänestyslista PDF attachment rather than in the minutes' text.
+
+Espoo's Dynasty minutes say "Äänestyslista on pöytäkirjan liitteenä" and attach a Cloudmeeting
+"Äänestystulosraportti" PDF per vote (or one PDF with numbered votes, "Äänestyslistat § 118").
+The item page itself carries only the chair's order sentence and a prose tally, so
+`parse.parse_votes` finds nothing there. This module reads the PDF instead.
+
+The PDF is structured, not prose:
+
+    § 84          Tuloveroprosentti ja kiinteistöveroprosentit vuodelle 2027
+    Äänestys:     Jaa: Kh / Ei: Saarentaus 6.1/ Tyhjä
+    Annettuja ääniä yhteensä   75
+    Äänet vaihtoehdoittain     Jaa 72 / Ei 3 / Tyhjä 0
+    Äänet äänestäjittäin       Rodriguez Elina   Ei   ...
+
+The `Jaa: … / Ei: …` header is the äänestysjärjestys for exactly this vote, so it is the
+direction source — not the item's kasittely order sentence. Two reasons: Espoo's tally prose
+("4 äänellä 70 ääntä vastaan hylkäsi palautusehdotuksen") names the winner's count first and
+so cannot say which number is JAA, and the attachment list is not in vote order (the 2027
+budget item lists "§ 85 Saarentaus" before "§ 85 palautus" although the palautus round came
+first). Joining a header to a kasittely sentence by position would attach one round's meaning
+to another round's names, which is the misattribution `votes[].direction` exists to prevent.
+
+Text extraction uses poppler's `pdftotext -layout` (Debian/Ubuntu package `poppler-utils`),
+the only non-stdlib piece: pure-Python PDF readers are a dependency this repo does not carry.
+In `-layout` mode each voter is one line, "<Sukunimi Etunimi>   <Jaa|Ei|Tyhjä>", including the
+second column that the report wraps to; the voter block is scoped to after
+"Äänet äänestäjittäin" so the header line (which also ends in "Tyhjä") is never read as a voter.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+
+# Attachment titles seen so far: "Äänestyslista § 85", "Äänestyslistat § 118",
+# "Äänestysraportti § 84", "Äänestyslista § 85 Saarentaus".
+VOTE_ATTACHMENT_RE = re.compile(r"^Äänestys(?:lista|listat|raportti|tulosraportti)\b", re.I)
+
+# One per vote, always present; the block anchor. "Äänestys:" / "1. Äänestys:" is printed only
+# by some reports, so it cannot be the anchor.
+_ANCHOR = "Annettuja ääniä yhteensä"
+_SECTION_RE = re.compile(r"§\s*(\d+)")
+# The order header comes in two spellings, each on one line, optionally prefixed "1. Äänestys:":
+#   "Jaa: Kh / Ei: Saarentaus 6.1/ Tyhjä"      (label after the outcome; colon optional:
+#                                                "Jaa Pohja / Ei Nevanlinna / Tyhjä")
+#   "Kajava Jaa / vastaan Ei / Tyhjä"           (label before the outcome)
+_HEADER_PREFIX = r"^[ \t]*(?:\d+\.\s*)?(?:Äänestys:\s*)?"
+_HEADER_RES = (
+    re.compile(
+        _HEADER_PREFIX + r"Jaa:?\s+(?P<jaa>.*?)\s*/\s*Ei:?\s+(?P<ei>.*?)\s*(?:/\s*Tyhjä.*)?$", re.M
+    ),
+    re.compile(
+        _HEADER_PREFIX + r"(?P<jaa>\S.*?)\s+Jaa\s*/\s*(?P<ei>\S.*?)\s+Ei\s*(?:/\s*Tyhjä.*)?$", re.M
+    ),
+)
+_TOTAL_RE = {
+    "jaa": re.compile(r"^\s*Jaa\s+(\d+)\s*$", re.M),
+    "ei": re.compile(r"^\s*Ei\s+(\d+)\s*$", re.M),
+    "tyhja": re.compile(r"^\s*Tyhjä\s+(\d+)\s*$", re.M),
+}
+_VOTERS_START = "Äänet äänestäjittäin"
+# A voter line: name, two or more spaces, the outcome, end of line. Names may contain a lower-
+# case particle ("af Hällström Nina") or an initial ("Särkijärvi Jouni J.").
+_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<outcome>Jaa|Ei|Tyhjä)\s*$", re.M)
+_OUTCOME_KEY = {"Jaa": "jaa", "Ei": "ei", "Tyhjä": "tyhja"}
+
+
+def is_vote_attachment(title: str | None) -> bool:
+    return bool(title and VOTE_ATTACHMENT_RE.search(title.strip()))
+
+
+def pdf_text(data: bytes) -> str:
+    """Plain text of a PDF, via `pdftotext -layout`. Raises RuntimeError if poppler is missing."""
+    if shutil.which("pdftotext") is None:
+        raise RuntimeError(
+            "pdftotext not found: install poppler-utils to read äänestyslista PDF attachments"
+        )
+    proc = subprocess.run(
+        ["pdftotext", "-layout", "-", "-"], input=data, capture_output=True, check=True
+    )
+    return proc.stdout.decode("utf-8", errors="replace")
+
+
+def parse_vote_pdf(text: str) -> list[dict]:
+    """Every vote in one Äänestystulosraportti, in the PDF's own order.
+
+    Each vote is shaped like `parse.parse_votes` output (`jaa`/`ei`/`tyhja` name lists plus
+    `totals`) with two additions: `source: "aanestyslista"` and a `direction` built from the
+    report's own `Jaa: … / Ei: …` header. The header labels are kept verbatim; only
+    `jaa_kind`/`ei_kind` normalise them, through the same markers `parse._side_kind` uses.
+    A block with no header gets no `direction` — never a guessed one.
+
+    `winner` is the side with more votes in the report's own tally. That is arithmetic on the
+    stated count, not an inference about what the minutes meant.
+    """
+    from .parse import _side_kind  # shared markers; kept private there on purpose
+
+    section = _SECTION_RE.search(text)
+    section_label = f"§ {section.group(1)}" if section else None
+
+    anchors = [m.start() for m in re.finditer(re.escape(_ANCHOR), text)]
+    if not anchors:
+        return []
+
+    # Per vote: header line (somewhere before the anchor, after the previous vote's voters),
+    # totals (anchor .. voter list start), voters (voter list start .. next vote's header).
+    headers: list[re.Match | None] = []
+    voter_starts: list[int] = []
+    floor = 0
+    for anchor in anchors:
+        found = [m for rx in _HEADER_RES for m in rx.finditer(text, floor, anchor)]
+        headers.append(max(found, key=lambda m: m.start()) if found else None)
+        vs = text.find(_VOTERS_START, anchor)
+        vs = vs if vs != -1 else anchor
+        voter_starts.append(vs)
+        floor = vs
+
+    votes: list[dict] = []
+    for index, anchor in enumerate(anchors):
+        h = headers[index]
+        vs = voter_starts[index]
+        if index + 1 < len(anchors):
+            nxt = headers[index + 1]
+            end = nxt.start() if nxt else anchors[index + 1]
+        else:
+            end = len(text)
+        head = text[anchor:vs]
+        voters = text[vs:end]
+
+        vote: dict = {"jaa": [], "ei": [], "tyhja": [], "source": "aanestyslista"}
+        for m in _VOTER_RE.finditer(voters):
+            vote[_OUTCOME_KEY[m.group("outcome")]].append(
+                re.sub(r"\s+", " ", m.group("name")).strip()
+            )
+        totals = {}
+        for key, rx in _TOTAL_RE.items():
+            t = rx.search(head)
+            if t:
+                totals[key] = int(t.group(1))
+        if {"jaa", "ei"} <= totals.keys():
+            totals.setdefault("tyhja", 0)
+            vote["totals"] = totals
+        if section_label:
+            vote["section"] = section_label
+
+        if h:
+            jaa_label = h.group("jaa").strip(" ,:.")
+            ei_label = h.group("ei").strip(" ,:.")
+            jaa_kind = _side_kind(jaa_label)
+            ei_kind = _side_kind(ei_label)
+            procedural = bool({"jatkokasittely", "evastys"} & {jaa_kind, ei_kind})
+            winner = None
+            if "totals" in vote and vote["totals"]["jaa"] != vote["totals"]["ei"]:
+                winner = "jaa" if vote["totals"]["jaa"] > vote["totals"]["ei"] else "ei"
+            evidence = re.sub(r"\s+", " ", h.group(0)).strip()
+            if section_label:
+                evidence = f"{evidence} ({section_label}, äänestyslista)"
+            vote["direction"] = {
+                "jaa_label": jaa_label,
+                "ei_label": ei_label,
+                "jaa_kind": jaa_kind,
+                "ei_kind": ei_kind,
+                # The report states no rationale, so a procedural round is `procedural_plain`.
+                "kind": "procedural_plain" if procedural else "substantive",
+                "rationale": None,
+                "winner": winner,
+                "source": "aanestyslista",
+                "evidence": evidence,
+            }
+        votes.append(vote)
+    return votes

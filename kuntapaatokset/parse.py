@@ -510,7 +510,10 @@ _ORDER_RE = re.compile(
 
 # Only an explicit marker may normalize a side. Anything else stays "other" — never inferred.
 _BASE_PROPOSAL_RE = re.compile(
-    r"pohjaehdot|pohjaesit|päätösehdot|esittelijän ehdot|hallituksen ehdot|kaupunginjohtajan ehdot",
+    r"pohjaehdot|pohjaesit|päätösehdot|esittelijän ehdot|hallituksen ehdot|kaupunginjohtajan ehdot"
+    # Espoo's äänestyslista header abbreviates the base proposal to "Kh" (kaupunginhallituksen
+    # ehdotus, in valtuusto) or "Pohja" (in hallitus).
+    r"|\bkh\b|\bpohja\b",
     re.I,
 )
 _PROCEDURAL_SIDE_RE = re.compile(r"jatkok[aä]sittely|pöydä|pöydel|palaut", re.I)

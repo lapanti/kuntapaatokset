@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -13,6 +14,7 @@ from .elections import build_roster
 from .http import Fetcher, cache_path
 from .parse import parse_bodies, parse_body_page, parse_initiative, parse_item, parse_meeting
 from .roster import Roster
+from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
 
@@ -145,11 +147,22 @@ def _attribute_proposals(proposals: list[dict], roster: Roster) -> list[dict]:
     return out
 
 
-def apply_item(item: dict, page: str, item_url: str, roster: Roster) -> dict:
+def apply_item(
+    item: dict,
+    page: str,
+    item_url: str,
+    roster: Roster,
+    *,
+    attachment_bytes: Callable[[str], bytes | None] | None = None,
+) -> dict:
     """Fill one agenda item from its page.
 
     Shared by the live crawl and the offline `reparse` backfill so the two cannot produce
     different records from the same bytes.
+
+    `attachment_bytes(url)` returns a PDF attachment's bytes, or None when it is unavailable
+    (reparse: not cached). It is consulted only when the page text itself records no roll
+    call and the item lists an äänestyslista attachment — Espoo's layout, see `votepdf`.
     """
     parsed = parse_item(page)
     item["url"] = item_url
@@ -175,6 +188,8 @@ def apply_item(item: dict, page: str, item_url: str, roster: Roster) -> dict:
         }
         for a in parsed["attachments"]
     ]
+    if not item["votes"] and attachment_bytes is not None:
+        item["votes"] = _votes_from_attachments(item, attachment_bytes)
     item["proposals"] = _attribute_proposals(parsed["proposals"], roster)
     if re.search(r"aloit", item.get("title") or "", re.I):
         initiative = parse_initiative(parsed["text"], item["title"])
@@ -187,8 +202,12 @@ def apply_item(item: dict, page: str, item_url: str, roster: Roster) -> dict:
             outcome: roster.tally(vote[outcome]) for outcome in ("jaa", "ei", "tyhja")
         }
         # What JAA/EI meant in this round, or None where the stated order could not be read.
-        # Never inferred from the tally — see parse.parse_directions.
-        direction = directions[vi - 1] if vi - 1 < len(directions) else None
+        # Never inferred from the tally — see parse.parse_directions. A vote read from an
+        # äänestyslista PDF arrives with its own direction (the report's header) and keeps it.
+        if vote.get("source") == "aanestyslista":
+            direction = vote.get("direction")
+        else:
+            direction = directions[vi - 1] if vi - 1 < len(directions) else None
         if direction:
             vote["direction"] = direction
         else:
@@ -212,6 +231,33 @@ def apply_item(item: dict, page: str, item_url: str, roster: Roster) -> dict:
     return item
 
 
+def _votes_from_attachments(
+    item: dict, attachment_bytes: Callable[[str], bytes | None]
+) -> list[dict]:
+    """Roll calls from the item's äänestyslista PDF attachments, in attachment order.
+
+    Each vote carries the `attachment` URL it was read from, so the permalink a reader needs
+    to verify the names is the PDF itself, not the item page that lacks them. An attachment
+    that is unavailable (reparse without the PDF cached) is reported and skipped, never
+    guessed around.
+    """
+    votes: list[dict] = []
+    for a in item["attachments"]:
+        if not is_vote_attachment(a["title"]):
+            continue
+        data = attachment_bytes(a["url"])
+        if data is None:
+            print(
+                f"  WARNING {item['id']}: äänestyslista not cached, votes skipped: {a['url']}",
+                file=sys.stderr,
+            )
+            continue
+        for vote in parse_vote_pdf(pdf_text(data)):
+            vote["attachment"] = a["url"]
+            votes.append(vote)
+    return votes
+
+
 def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
     """Crawl one meeting and all its agenda items, attaching party tallies to votes."""
     meeting_url = muni.url(page="meeting", id=meeting_id)
@@ -223,7 +269,9 @@ def crawl_meeting(muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict
 
     for item in meeting["items"]:
         item_url = muni.url(page="meetingitem", id=item["id"])
-        apply_item(item, fetcher.get(item_url), item_url, roster)
+        apply_item(
+            item, fetcher.get(item_url), item_url, roster, attachment_bytes=fetcher.get_bytes
+        )
 
     body_slug = _slug(meeting.get("body") or "unknown")
     _write_json(DATA_ROOT / muni.slug / "meetings" / body_slug / f"{meeting_id}.json", meeting)
@@ -307,6 +355,12 @@ def reparse(
 
     stats = {"meetings": 0, "items": 0, "misses": 0, "written": 0, "unchanged": 0}
     missing: list[str] = []
+
+    def cached_bytes(url: str) -> bytes | None:
+        # Same cache key `Fetcher.get_bytes` writes; None on a miss, which the caller reports.
+        path = cache_path(cache_dir, url).with_suffix(".bin")
+        return path.read_bytes() if path.exists() else None
+
     for path in paths:
         meeting = json.loads(path.read_text(encoding="utf-8"))
         roster = roster_for_meeting(muni, rosters, meeting) or Roster({})
@@ -317,7 +371,13 @@ def reparse(
                 stats["misses"] += 1
                 missing.append(item["id"])
                 continue
-            apply_item(item, cached.read_text(encoding="utf-8"), item_url, roster)
+            apply_item(
+                item,
+                cached.read_text(encoding="utf-8"),
+                item_url,
+                roster,
+                attachment_bytes=cached_bytes,
+            )
             stats["items"] += 1
         stats["meetings"] += 1
         after = json.dumps(meeting, ensure_ascii=False, indent=2)
