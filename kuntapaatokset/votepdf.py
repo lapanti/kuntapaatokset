@@ -35,8 +35,12 @@ import shutil
 import subprocess
 
 # Attachment titles seen so far: "Äänestyslista § 85", "Äänestyslistat § 118",
-# "Äänestysraportti § 84", "Äänestyslista § 85 Saarentaus".
-VOTE_ATTACHMENT_RE = re.compile(r"^Äänestys(?:lista|listat|raportti|tulosraportti)\b", re.I)
+# "Äänestysraportti § 84", "Äänestyslista § 85 Saarentaus", "Äänestys § 74 Jama",
+# "Kaupunginhallitus 25.11.2024 äänestyslista § 299". The word boundary after "Äänestys"
+# keeps out "Äänestysalueet 2027" and "Äänestystiedot …", which are not roll calls.
+VOTE_ATTACHMENT_RE = re.compile(
+    r"^Äänestys(?:lista|listat|raportti|tulosraportti)?\b|äänestyslista", re.I
+)
 
 # One per vote, always present; the block anchor. "Äänestys:" / "1. Äänestys:" is printed only
 # by some reports, so it cannot be the anchor.
@@ -46,13 +50,17 @@ _SECTION_RE = re.compile(r"§\s*(\d+)")
 #   "Jaa: Kh / Ei: Saarentaus 6.1/ Tyhjä"      (label after the outcome; colon optional:
 #                                                "Jaa Pohja / Ei Nevanlinna / Tyhjä")
 #   "Kajava Jaa / vastaan Ei / Tyhjä"           (label before the outcome)
-_HEADER_PREFIX = r"^[ \t]*(?:\d+\.\s*)?(?:Äänestys:\s*)?"
+# `\f`: a page break lands as a form feed at the start of the line that opens the next vote.
+_HEADER_PREFIX = r"^[ \t\f]*(?:\d+\.\s*)?(?:Äänestys:\s*)?"
+# Case-insensitive: older reports write "JAA: Palautus / EI: Jatkuu / Tyhjää".
 _HEADER_RES = (
     re.compile(
-        _HEADER_PREFIX + r"Jaa:?\s+(?P<jaa>.*?)\s*/\s*Ei:?\s+(?P<ei>.*?)\s*(?:/\s*Tyhjä.*)?$", re.M
+        _HEADER_PREFIX + r"Jaa:?\s+(?P<jaa>.*?)\s*/\s*Ei:?\s+(?P<ei>.*?)\s*(?:/\s*Tyhjä.*)?$",
+        re.M | re.I,
     ),
     re.compile(
-        _HEADER_PREFIX + r"(?P<jaa>\S.*?)\s+Jaa\s*/\s*(?P<ei>\S.*?)\s+Ei\s*(?:/\s*Tyhjä.*)?$", re.M
+        _HEADER_PREFIX + r"(?P<jaa>\S.*?)\s+Jaa\s*/\s*(?P<ei>\S.*?)\s+Ei\s*(?:/\s*Tyhjä.*)?$",
+        re.M | re.I,
     ),
 )
 _TOTAL_RE = {
@@ -61,9 +69,14 @@ _TOTAL_RE = {
     "tyhja": re.compile(r"^\s*Tyhjä\s+(\d+)\s*$", re.M),
 }
 _VOTERS_START = "Äänet äänestäjittäin"
-# A voter line: name, two or more spaces, the outcome, end of line. Names may contain a lower-
-# case particle ("af Hällström Nina") or an initial ("Särkijärvi Jouni J.").
-_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<outcome>Jaa|Ei|Tyhjä)\s*$", re.M)
+# A voter line: name, whitespace, the outcome, end of line. Names may contain a lower-case
+# particle ("af Hällström Nina") or an initial ("Särkijärvi Jouni J."). A substitute is written
+# "Kling Eero (Nores Mia)" — the voter first, the absent member in parentheses — and a long
+# one wraps, leaving "Hellström Martti (Guzenina Jaa" with a single space before the outcome
+# and "Maria)" alone on the next line. The parenthetical is dropped from the name; the
+# continuation line matches nothing. "Limnéll Jarno    (Ei äänestänyt)" is not a vote.
+_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?)\s+(?P<outcome>Jaa|Ei|Tyhjä)\s*$", re.M)
+_PAREN_RE = re.compile(r"\s*\(.*$")
 _OUTCOME_KEY = {"Jaa": "jaa", "Ei": "ei", "Tyhjä": "tyhja"}
 
 
@@ -131,9 +144,9 @@ def parse_vote_pdf(text: str) -> list[dict]:
 
         vote: dict = {"jaa": [], "ei": [], "tyhja": [], "source": "aanestyslista"}
         for m in _VOTER_RE.finditer(voters):
-            vote[_OUTCOME_KEY[m.group("outcome")]].append(
-                re.sub(r"\s+", " ", m.group("name")).strip()
-            )
+            name = re.sub(r"\s+", " ", _PAREN_RE.sub("", m.group("name"))).strip()
+            if name:
+                vote[_OUTCOME_KEY[m.group("outcome")]].append(name)
         totals = {}
         for key, rx in _TOTAL_RE.items():
             t = rx.search(head)

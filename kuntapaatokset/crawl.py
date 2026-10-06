@@ -252,7 +252,15 @@ def _votes_from_attachments(
                 file=sys.stderr,
             )
             continue
-        for vote in parse_vote_pdf(pdf_text(data)):
+        parsed = parse_vote_pdf(pdf_text(data))
+        if not parsed:
+            # A scanned report has no text layer; pdftotext returns nothing to read. The roll
+            # call then stays unrecorded here — the permalink is still in `attachments`.
+            print(
+                f"  WARNING {item['id']}: äänestyslista has no readable text, votes skipped: {a['url']}",
+                file=sys.stderr,
+            )
+        for vote in parsed:
             vote["attachment"] = a["url"]
             votes.append(vote)
     return votes
