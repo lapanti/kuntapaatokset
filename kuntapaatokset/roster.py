@@ -16,8 +16,11 @@ _ACCENTS = str.maketrans("éèêëáàâóòôúùûíìîç", "eeeeaaaooouuuiii
 
 
 def normalize(name: str) -> str:
-    # Drop periods so a middle initial matches with or without it ("Sinisalo Pekka M." == "…M").
-    return re.sub(r"\s+", " ", name.replace(".", "")).strip().lower().translate(_ACCENTS)
+    # Drop periods so a middle initial matches with or without it ("Sinisalo Pekka M." == "…M"),
+    # and the quotes or parentheses the candidate file puts around a call name
+    # ("Kauppinen Sirpa (Siru)", 'Kauppinen Sirpa "Siru"'), which the minutes write bare.
+    bare = re.sub(r'[."()]', "", name)
+    return re.sub(r"\s+", " ", bare).strip().lower().translate(_ACCENTS)
 
 
 def genitive_candidates(name: str) -> list[str]:
@@ -75,6 +78,11 @@ class Roster:
             rotated = " ".join(tokens[1:] + tokens[:1])
             if rotated in self._by_name:
                 return self._by_name[rotated]
+            # "Anni Juulia Tuomainen" (Vantaa's report, first names first) is roster
+            # "Tuomainen Anni Juulia".
+            surname_first = " ".join(tokens[-1:] + tokens[:-1])
+            if surname_first in self._by_name:
+                return self._by_name[surname_first]
             return self.party(" ".join(tokens[:-1]))
         return None
 
