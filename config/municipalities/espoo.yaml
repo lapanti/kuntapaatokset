@@ -26,3 +26,6 @@ roster_overrides:
   "Shafie Omar": sdp
   # One report spells "Jama Mohammed"; the candidate file has "Jama Mohamed", sdp.
   "Jama Mohammed": sdp
+  # No override, by design: Räf Marika, Aavaparta Tiina, Taussi Liina and Peltoniemi Noora
+  # vote regularly but appear in neither the KV-2021 nor the KV-2025 candidate file under any
+  # spelling. Their party is not in the record this repo reads, so they stay `tuntematon`.
