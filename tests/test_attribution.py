@@ -28,6 +28,9 @@ class AttributedTest(unittest.TestCase):
         self.assertEqual(roster.party("Siru Kauppinen"), "kok")  # an exact entry wins
         roster = Roster({"Kauppinen Sirpa (Siru)": "vihr"})
         self.assertEqual(roster.party("Siru Kauppinen"), "vihr")
+        # Provenance points at the candidate-file entry, also through the call name.
+        self.assertEqual(roster.raw_name("Siru Kauppinen"), "Kauppinen Sirpa (Siru)")
+        self.assertIsNone(roster.raw_name("Nobody"))
 
 
 class VerifyKyllaTest(unittest.TestCase):

@@ -14,6 +14,9 @@ never has to re-derive or guess it.
 - `own`       — the meeting term's own candidate file.
 - `fallback`  — another term's candidate file (someone serving across a term boundary). The id
                 is that other election's candidacy: the same person, a different campaign.
+- `report`    — no roster match, but the roll-call report itself printed a party beside the
+                name (Vantaa's surname-only 2022 reports). Party only, never joinable:
+                `report_parties` lists what was printed, and two different ones assert none.
 - `tuntematon`— no match. Includes surnames left `unresolved` by `prosevotes`.
 
 `ambiguous` is true when the matched name has more than one candidacy in that file (two
@@ -43,8 +46,9 @@ from .roster import Roster, normalize
 def _layered(muni: Municipality, maps: dict, election: str) -> tuple[Roster, dict[str, tuple]]:
     """The roster `crawl.load_rosters` attributes party with for `election`, built from the same
     `{**every term, **own term, **overrides}` merge in the same order, plus the source of each
-    normalized entry: `(match, election or None, raw name)`. Resolving through this one map is
-    what keeps `persons` and the party attribution from ever disagreeing about who a name is."""
+    raw entry: `(match, election or None, raw name)`. Resolving through this one roster, and
+    reading the source by `Roster.raw_name`, is what keeps `persons` and the party attribution
+    from ever disagreeing about who a name is (call-name alternates included)."""
     merged: dict[str, str] = {}
     origin: dict[str, tuple] = {}
     for term in reversed(muni.terms):  # oldest first, newer terms win, as in load_rosters
@@ -54,10 +58,7 @@ def _layered(muni: Municipality, maps: dict, election: str) -> tuple[Roster, dic
         merged[raw], origin[raw] = party, ("own", election, raw)
     for raw, party in muni.roster_overrides.items():
         merged[raw], origin[raw] = party, ("override", None, raw)
-    # Same iteration as Roster's own normalization, so two raw names that normalize alike
-    # resolve to the same winner here and in the party lookup.
-    source = {normalize(raw): origin[raw] for raw in merged}
-    return Roster(merged), source
+    return Roster(merged), origin
 
 
 def _candidate_index(candidates: dict[str, list[dict]]) -> dict[str, list[dict]]:
@@ -90,15 +91,19 @@ def build(muni: Municipality) -> dict:
         for item in meeting.get("items", []):
             for vote in item.get("votes", []):
                 for outcome in ("jaa", "ei", "tyhja"):
-                    for name in vote.get(outcome, []):
+                    attributed = layered[election][0].attributed(vote, outcome)
+                    for name, (party, how) in zip(vote.get(outcome, []), attributed):
                         row = seen[election].get(name)
                         if row is None:
                             row = _resolve(name, election, muni, layered[election], index)
                             row["votes"] = 0
                             row["bodies"] = set()
+                            row["report_parties"] = set()
                             seen[election][name] = row
                         row["votes"] += 1
                         row["bodies"].add(path.parent.name)
+                        if how == "report":
+                            row["report_parties"].add(party)
 
     terms = {}
     counts: dict[str, int] = defaultdict(int)
@@ -106,6 +111,17 @@ def build(muni: Municipality) -> dict:
         rows = []
         for name, row in sorted(seen.get(election, {}).items()):
             row["bodies"] = sorted(row["bodies"])
+            printed = sorted(row.pop("report_parties"))
+            if row["match"] == "tuntematon" and printed:
+                # The roll-call report printed a party beside this name (a surname-only report)
+                # but no roster entry matches it. The party is the record's; who the person is
+                # is not, so the row is never joinable. Two printed parties for one surname
+                # mean two people or a switch, and no party is asserted.
+                row.update(
+                    match="report",
+                    party=printed[0] if len(printed) == 1 else None,
+                    report_parties=printed,
+                )
             rows.append({"name": name, **row})
             counts[row["match"]] += 1
             counts["ambiguous"] += row["ambiguous"]
@@ -119,7 +135,7 @@ def build(muni: Municipality) -> dict:
             "caller_must": (
                 "Join only rows with joinable true: exactly one candidacy with an id. An "
                 "override row is joinable only through a config `candidate_aliases` entry; "
-                "tuntematon rows never are. A vote's meaning comes from votes[].direction in "
+                "report and tuntematon rows never are. A vote's meaning comes from votes[].direction in "
                 "the meeting file, never from the raw JAA/EI."
             ),
         },
@@ -129,10 +145,11 @@ def build(muni: Municipality) -> dict:
 
 def _resolve(name: str, election: str, muni: Municipality, layered: tuple, index: dict) -> dict:
     roster, source = layered
-    key = roster.key(name)
+    raw_entry = roster.raw_name(name)
     row: dict = {"party": None, "match": "tuntematon", "election": None, "candidates": []}
-    if key is not None:
-        match, source_election, raw = source[key]
+    if raw_entry is not None:
+        match, source_election, raw = source[raw_entry]
+        key = normalize(raw)  # the candidate file's own entry, also for a call-name match
         row.update(party=roster.party(name), match=match, election=source_election)
         if match == "override":
             row["candidates"], row["election"] = _alias_candidacies(muni, raw, row["party"], election, index)

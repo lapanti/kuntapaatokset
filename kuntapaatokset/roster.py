@@ -57,7 +57,12 @@ def genitive_candidates(name: str) -> list[str]:
 
 class Roster:
     def __init__(self, mapping: dict[str, str]) -> None:
-        self._by_name = {normalize(k): v for k, v in mapping.items()}
+        self._by_name: dict[str, str] = {}
+        self._raw: dict[str, str] = {}  # normalized key -> the mapping's raw name behind it
+        for raw, party in mapping.items():
+            key = normalize(raw)
+            self._by_name[key] = party
+            self._raw[key] = raw
         # A call name the candidate file wraps in quotes or parentheses ("Kauppinen Sirpa (Siru)")
         # is how a report may print the person ("Siru Kauppinen"). It is added as an alternate
         # "Sukunimi Kutsumanimi" entry, never over an existing one.
@@ -66,11 +71,21 @@ class Roster:
             if not call:
                 continue
             surname = re.split(r'\s*[("]', raw, maxsplit=1)[0].split()[0]
-            self._by_name.setdefault(normalize(f"{surname} {call.group(1)}"), party)
+            alt = normalize(f"{surname} {call.group(1)}")
+            if alt not in self._by_name:
+                self._by_name[alt] = party
+                self._raw[alt] = raw
 
     def party(self, name: str) -> str | None:
         key = self.key(name)
         return self._by_name[key] if key is not None else None
+
+    def raw_name(self, name: str) -> str | None:
+        """The mapping's own spelling of the entry `name` matches (the candidate-file name, or
+        the override key), or None. Callers that need provenance resolve through this rather
+        than re-normalizing, so they see exactly the entry `party` used."""
+        key = self.key(name)
+        return self._raw[key] if key is not None else None
 
     def key(self, name: str) -> str | None:
         """The normalized roster entry `name` matches, or None. `persons` resolves candidacies
