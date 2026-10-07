@@ -165,8 +165,12 @@ topic and term. It is offline and opens `../an external dataset/data/vaalikone.d
 - **Words**: the answers of the person's own candidacy in the term's own election. A
   `fallback` candidacy is another election's campaign and is excluded as cross-term. One row
   per question, stance = `polarity × score`, never averaged across vaalikoneet. A 0 has no sign,
-  and a YLE 0 is `unknown` (a skip or "en osaa sanoa"). The topic/polarity tags are upstream
-  and treated as inferred.
+  and a YLE 0 is `unknown` (a skip or "en osaa sanoa").
+- **Tags**: the polarity comes from `config/vaalikone-tags.yaml`, one judged row per
+  (question, topic) against the topic's `pro` text (`--draft-tags`, `--apply-tags`). Upstream
+  tags are never used directly: several julkinen-talous tags read inverted. A question with no
+  judged row is `unreviewed_tag` and carries no stance. Validation fails if the question text,
+  the upstream tag or the `pro` text changes.
 - **Vote pool**: roll calls on items matched by a motive that `config/topic-map.yaml` aligns
   with a topic, with a non-`procedural_plain` direction. A round with no direction is counted
   as unavailable.
