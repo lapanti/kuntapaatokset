@@ -92,11 +92,11 @@ backbones they build on (`*-party-behavior.*`, `*-issues-scaffold.*`) stay track
   then a directional claim about that vote is **not** available, not merely uncertain. Procedural
   rounds (`palautus valmisteluun evästyksin` and the like) are `procedural_substantive` and carry
   a `rationale`: they are political, not scheduling, so do not dismiss them.
-- **Compare what a councillor said with how they voted** → `python3 -m kuntapaatokset words -m <muni>`
-  (`--person`, `--topic`, `--json`, `--write`). Vote poles come only from the reviewed ledger
-  `config/vote-poles/<muni>.yaml` (`--draft-poles`, `--apply-poles`, `--validate`); never place
-  a vote on a topic pole anywhere else. Its report holds vaalikone answers (GDPR special-category
-  data): local only, never committed or republished.
+- **Place a vote on a topic's pole** → `python3 -m kuntapaatokset poles -m <muni>`
+  (`--draft`, `--apply`, `--validate`, `--export`). Poles come only from the judged ledger
+  `config/vote-poles/<muni>.yaml`; never place a vote on a topic pole anywhere else. The
+  export `data/<muni>/placed-votes.json` is what a words-vs-actions comparison consumes; that
+  comparison and any vaalikone data live outside this repo.
 - **Backfill or re-derive item fields** → `python3 -m kuntapaatokset reparse -m <muni>`
   (`--dry-run`, `--body`, `--limit`). Reads `.cache/` only and never fetches; a cache miss exits
   non-zero and names the crawl command. Idempotent.
