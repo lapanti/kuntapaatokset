@@ -24,20 +24,39 @@ import html as htmllib
 import re
 
 # "JAA merkitsi <a> ja EI <b>." / "JAA merkitsi sitä, että <a>. Ei merkitsi sitä, että <b>."
+# Also "JAA merkitsi että asian käsittelyä jatketaan ja EI merkitsi X:n esitystä …".
+_THAT = r"(?:(?:sitä,?\s+)?että\s+)?"
+# The aluehallitus also drops the "ja" ("JAA merkitsi pohjaehdotuksen kannattamista EI X:n …"),
+# and once writes the two sides on lines of their own ("JAA = …" / "EI = …").
 _ORDER_RE = re.compile(
-    r"\bJAA\s+merkits\w*\s+(?:sitä,\s+että\s+)?(?P<a>[^\n]{3,400}?)"
-    r"(?:\s+ja\s+EI\s+(?:merkits\w*\s+(?:sitä,\s+että\s+)?)?|\.\s+(?:EI|Ei)\s+merkits\w*\s+(?:sitä,\s+että\s+)?)"
-    r"(?P<b>[^\n]{3,400}?)\.(?=\s|$)",
+    rf"\bJAA\s+merkits\w*,?\s+{_THAT}(?P<a>[^\n]{{3,400}}?)"
+    rf"(?:\s+(?:ja\s+)?EI\s+(?:merkits\w*,?\s+{_THAT})?|\.\s+(?:EI|Ei)\s+merkits\w*,?\s+{_THAT})"
+    r"(?P<b>[^\n]{3,400}?)\.(?=\s|$)"
+    r"|^JAA\s*=\s*(?P<a2>[^\n]{3,600})\n(?:[^\n]*\n){0,3}?EI\s*=\s*(?P<b2>[^\n]{3,600})$",
+    re.M,
 )
-# "JAA äänesti 52 aluevaltuutettu(a), EI äänesti 14 … ja 3 … äänesti tyhjää"
+# "JAA äänesti 52 aluevaltuutettu(a), EI äänesti 14 … ja 3 … äänesti tyhjää". The noun runs to
+# a few words ("aluevaltuuston jäsentä", "aluehallituksen jäsentä"), and the aluehallitus names
+# its voters right there in parentheses: "JAA äänesti 15 aluehallituksen jäsentä (Marja Ahava,
+# …) ja EI äänesti 2 aluehallituksen jäsentä (Antero Eerola, …)".
+# Greedy, so the optional name parenthesis and tyhjä clause after it are reached; backtracking
+# gives the words back where "ja EI" follows.
+# Noun words stay on the line and are never "ja" or a count, so "… ja 3 … äänesti tyhjää" and
+# the next line's "JAA:" are left for what follows.
+_NOUN = r"(?:[ \t]+(?!ja\b)[^\s(),.:\d][^\s(),.:]*){0,3}"
+_PAREN = r"(?:\s*\((?P<{}>[^)]*)\))?"
 _TALLY_RE = re.compile(
-    r"\bJAA\s+äänesti\s+(?P<jaa>\d+)\s+\w+(?:,|\s+ja)\s+EI\s+äänesti\s+(?P<ei>\d+)\s+\w+"
-    r"(?:\s+ja\s+(?P<tyhja>\d+)\s+\w+\s+äänesti\s+tyhjää)?",
+    rf"\bJAA\s+äänesti\s+(?P<jaa>\d+){_NOUN}{_PAREN.format('jaa_names')}"
+    rf"\s*(?:,|ja)\s+EI\s+äänesti\s+(?P<ei>\d+){_NOUN}{_PAREN.format('ei_names')}"
+    rf"(?:\s*(?:,|ja)\s+(?:(?P<tyhja>\d+){_NOUN}\s+äänesti\s+tyhjää"
+    rf"|tyhjää\s+äänesti\s+(?P<tyhja2>\d+){_NOUN}){_PAREN.format('tyhja_names')})?",
 )
 _LIST_RE = re.compile(r"Äänestysluettelo\s*:?", re.I)
 _ROUND_RE = re.compile(r"Äänestys\s+\d+\s*:")
+# "JAA: …", and in early 2022 "JAA 11: …" with the count before the colon.
 _NAME_LINE_RE = re.compile(
-    r"^\s*(?P<outcome>JAA|EI|TYHJÄÄ|TYHJÄ|Tyhjää|Tyhjä|POISSA|Poissa)\s*:\s*(?P<names>.*)$", re.M
+    r"^\s*(?P<outcome>JAA|EI|TYHJÄÄ|TYHJÄ|Tyhjää|Tyhjä|POISSA|Poissa)\s*(?:\d+\s*)?:\s*(?P<names>.*)$",
+    re.M,
 )
 _OUTCOME_KEY = {"jaa": "jaa", "ei": "ei", "tyhjää": "tyhja", "tyhjä": "tyhja"}
 
@@ -53,7 +72,9 @@ def flatten(fragment: str) -> str:
 
 
 def _names(chunk: str) -> list[str]:
-    return [n for n in (p.strip(" .;") for p in re.split(r",|\s+ja\s+", chunk)) if n]
+    """Voter names; "JAA: -" (nobody) gives none."""
+    parts = (p.strip(" .;") for p in re.split(r",|\s+ja\s+", chunk))
+    return [n for n in parts if n and re.search(r"[A-Za-zÅÄÖåäö]", n)]
 
 
 def _clean(label: str) -> str:
@@ -76,9 +97,10 @@ def parse(kasittely_html: str, kasittely_text: str | None) -> tuple[list[dict], 
             "totals": {
                 "jaa": int(tally.group("jaa")),
                 "ei": int(tally.group("ei")),
-                "tyhja": int(tally.group("tyhja") or 0),
+                "tyhja": int(tally.group("tyhja") or tally.group("tyhja2") or 0),
             },
         }
+        inline = {k: tally.group(f"{k}_names") for k in ("jaa", "ei", "tyhja")}
         # Names: only the list between this tally and the next round's text.
         listing = _LIST_RE.search(text, tally.end(), nxt)
         list_end = tally.end()
@@ -91,12 +113,17 @@ def parse(kasittely_html: str, kasittely_text: str | None) -> tuple[list[dict], 
                 if key:
                     vote[key].extend(_names(line.group("names")))
                 list_end = line.end()
+        elif any(inline.values()):
+            # No separate list: the names the tally sentence itself gives in parentheses.
+            for key, chunk in inline.items():
+                vote[key] = _names(chunk or "")
         # Direction: exactly one order sentence between the previous round and this tally.
         orders = list(_ORDER_RE.finditer(text, floor, tally.start()))
         direction = None
         if len(orders) == 1:
             o = orders[0]
-            jaa_label, ei_label = _clean(o.group("a")), _clean(o.group("b"))
+            jaa_label = _clean(o.group("a") or o.group("a2"))
+            ei_label = _clean(o.group("b") or o.group("b2"))
             jaa_kind, ei_kind = _side_kind(jaa_label), _side_kind(ei_label)
             procedural = bool({"jatkokasittely", "evastys"} & {jaa_kind, ei_kind})
             rationale = None

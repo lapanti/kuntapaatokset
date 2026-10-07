@@ -83,6 +83,40 @@ class CloudncTest(unittest.TestCase):
         self.assertEqual(d2["ei_label"], "ei hyväksytä 5400 euroa")
         self.assertEqual(d2["winner"], "ei")
 
+    def test_board_names_in_tally_parentheses(self):
+        html = (
+            "<p>JAA merkitsi että asian käsittelyä jatketaan ja EI merkitsi X:n esitystä asian "
+            "palauttamisesta.</p>"
+            "<p>JAA äänesti 2 aluehallituksen jäsentä (Marja Ahava, Juha Suoniemi) ja EI äänesti "
+            "1 aluehallituksen jäsentä (Antero Eerola), joten aluehallitus hyväksyi pohjaehdotuksen "
+            "äänin 2-1.</p>"
+        )
+        (vote,), (direction,) = cloudncvotes.parse(html, None)
+        self.assertEqual(vote["jaa"], ["Marja Ahava", "Juha Suoniemi"])
+        self.assertEqual(vote["ei"], ["Antero Eerola"])
+        self.assertEqual(vote["totals"], {"jaa": 2, "ei": 1, "tyhja": 0})
+        self.assertEqual(direction["jaa_label"], "asian käsittelyä jatketaan")
+        self.assertEqual(direction["ei_kind"], "jatkokasittely")
+
+    def test_board_order_forms(self):
+        tally = "<p>JAA äänesti 1 aluehallituksen jäsentä (A B) ja EI äänesti 1 aluehallituksen jäsentä (C D).</p>"
+        no_ja = "<p>JAA merkitsi pohjaehdotuksen kannattamista EI Antero Eerolan muutosesityksen kannattamista.</p>"
+        (_,), (d,) = cloudncvotes.parse(no_ja + tally, None)
+        self.assertEqual((d["jaa_kind"], d["ei_kind"]), ("pohjaehdotus", "vastaehdotus"))
+        eq = "<p>JAA = Neuvottelusta lähtenyt versio ”X.”</p><p>EI = Pirkko Leton muutosehdotus: ”Ei.”</p>"
+        (_,), (d,) = cloudncvotes.parse(eq + tally, None)
+        self.assertEqual(d["ei_label"], "Pirkko Leton muutosehdotus: ”Ei.”")
+        self.assertEqual(d["ei_kind"], "vastaehdotus")
+
+    def test_count_before_colon_and_empty_side(self):
+        html = (
+            "<p>JAA merkitsi pohjaehdotuksen kannattamista ja EI X:n muutosesityksen kannattamista.</p>"
+            "<p>JAA äänesti 0 aluevaltuutettua ja EI äänesti 2 aluevaltuutettua.</p>"
+            "<p>Äänestysluettelo:</p><ul><li>JAA 0: -</li><li>EI 2: Suvi Karhu, Otto Aalto</li></ul>"
+        )
+        (vote,), _ = cloudncvotes.parse(html, None)
+        self.assertEqual((vote["jaa"], vote["ei"]), ([], ["Suvi Karhu", "Otto Aalto"]))
+
     def test_tally_without_list_has_no_names_and_one_order_only(self):
         html = (
             "<p>JAA merkitsi pohjaehdotuksen kannattamista ja EI X:n muutosesityksen kannattamista.</p>"
