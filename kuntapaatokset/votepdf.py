@@ -141,9 +141,12 @@ def is_vote_attachment(title: str | None) -> bool:
     return bool(title and VOTE_ATTACHMENT_RE.search(title.strip()))
 
 
-# The Cloudmeeting report names the session it was recorded in:
-# "Kokous      Aluevaltuusto 28.04.2026". Vantaa's `Vote name:` report has no such line.
-_REPORT_MEETING_RE = re.compile(r"^\s*Kokous\s+\S.*?\b(\d{1,2}\.\d{1,2}\.\d{4})\s*$", re.M)
+# Every report names the session it was recorded in: Cloudmeeting "Kokous   Aluevaltuusto
+# 28.04.2026", Vantaa "Kokous:   Kaupunginhallituksen kokous 25.4.2022" and
+# "Meeting:   Kaupunginvaltuuston kokous 27.2.2023".
+_REPORT_MEETING_RE = re.compile(
+    r"^\s*(?:Kokous|Meeting):?\s+\S.*?\b(\d{1,2}\.\d{1,2}\.\d{4})\s*$", re.M
+)
 
 
 def report_meeting_date(text: str) -> str | None:
@@ -187,56 +190,110 @@ def pdf_text(data: bytes) -> str:
 #
 # Names are "Etunimi Sukunimi" and each carries the party the report itself states. The totals
 # are the lines with a percentage — the per-party lines have none, which keeps them apart.
-_REPORT_MARK = "Vote name:"
-_REPORT_HEADER_RE = re.compile(
-    r"Vote name:[ \t]*JAA\s*=\s*(?P<a>[^\n]*?)\s+EI\s*=\s*(?P<b>[^\n]*?)\s*$", re.M
+#
+# The same system printed its 2022 reports in Finnish ("Äänestys Raportti"), with surnames only
+# and the party beside each ("Abdi   sdp."):
+#
+#     Äänestyksen nimi:   JAA=pohjaesitys EI=Lundell
+#     Aiheen nimi:        § 13 Vantaan kaupungin luottamushenkilötoiminnan eettiset periaatteet
+#     Äänestyksen kokonais tulokset … Kyllä 12 80% / Ei 3 20% / Tyhjää 0 / DNPV 0
+#     Puolueiden äänestys tulokset …
+#     Henkilökohtaiset Äänestys tulokset
+#     Kyllä
+#     Abdi                       sdp.
+#
+# "Kyllä" is the yes button, which the round's own header names JAA. That reading is checked
+# against the minutes' tally by the crawl (`kylla_means_jaa`), never assumed.
+_REPORT_VOCAB = (
+    {
+        "mark": "Vote name:",
+        "section": "Agenda name:",
+        "totals": "Total Voting Results",
+        "groups": "Group Voting Results",
+        "voters": "Individual Voting Results",
+        "outcomes": {"JAA": "jaa", "EI": "ei", "Tyhjää": "tyhja"},
+    },
+    {
+        "mark": "Äänestyksen nimi:",
+        "section": "Aiheen nimi:",
+        "totals": "Äänestyksen kokonais tulokset",
+        "groups": "Puolueiden äänestys tulokset",
+        "voters": "Henkilökohtaiset Äänestys tulokset",
+        "outcomes": {"Kyllä": "jaa", "Ei": "ei", "Tyhjää": "tyhja"},
+    },
 )
-_REPORT_SECTION_RE = re.compile(r"Agenda name:[^\n]*?§\s*(\d+)")
-_REPORT_TOTALS_START = "Total Voting Results"
-_REPORT_GROUPS_START = "Group Voting Results"
-_REPORT_TOTAL_RE = {
-    "jaa": re.compile(r"^\s*JAA\s+(\d+)\b", re.M),
-    "ei": re.compile(r"^\s*EI\s+(\d+)\b", re.M),
-    "tyhja": re.compile(r"^\s*Tyhjää\s+(\d+)\b", re.M),
-}
-_REPORT_VOTERS_START = "Individual Voting Results"
-_REPORT_OUTCOME_RE = re.compile(r"^\s*(JAA|EI|Tyhjää)\s*$")
 _REPORT_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<party>\S+)\s*$")
 # A voter printed without a party column (a sitoutumaton, or a name so long the layout left
 # one space): two or more capitalised words and nothing else.
 _REPORT_LONE_NAME_RE = re.compile(r"^\s*(?P<name>[A-ZÅÄÖ][\wåäö'-]*(?:\s+[\wåäö'-]+)+)\s*$")
-# Headings that end an outcome's list: the names under them did not vote.
+# A party pushed to its own line when the name column ran long: "Lundell   ." then "ps.".
+_REPORT_PARTY_ONLY_RE = re.compile(r"^\s+(?P<party>[a-zåäö][\wåäö.-]*)\s*$")
+# Headings that end an outcome's list: the names under them did not vote. DNPV = did not vote.
 _REPORT_CLOSER_RE = re.compile(
-    r"^\s*(?:Not Voted|Ei äänestänyt|Ei äänestäneet|Poissa|Absent)\b", re.I
+    r"^\s*(?:Not Voted|Ei äänestänyt|Ei äänestäneet|Poissa|Absent|DNPV)\b", re.I
 )
-_REPORT_OUTCOME_KEY = {"JAA": "jaa", "EI": "ei", "Tyhjää": "tyhja"}
+_PAGE_NUMBER_RE = re.compile(r"^\s*(?:Sivu|Page)\s+\d+\s*(?:/|of)\s*\d+\s*$", re.I)
 
 
-def _parse_vote_report(text: str) -> list[dict]:
-    """Every vote in one Vantaa Äänestysraportti; same shape as `parse_vote_pdf` returns.
+def _report_vocab(text: str) -> dict | None:
+    for vocab in _REPORT_VOCAB:
+        if vocab["mark"] in text:
+            return vocab
+    return None
 
-    One addition: `recorded_parties` maps each voter to the party the report prints beside
-    them. It is the record's own statement, kept separate from the roster-derived `parties`
-    tally the crawl attaches, so the two can be checked against each other.
+
+# Spellings the reports use for a party the candidate files abbreviate otherwise: "sd" is SDP,
+# "sfp" is RKP in Swedish. Any other code ("vkk", "lvl", "ja") is kept as printed.
+_PARTY_SYNONYMS = {"sd": "sdp", "sfp": "rkp"}
+
+
+def _party_code(raw: str) -> str | None:
+    """"sdp." / "sdp" -> "sdp"; "sd." -> "sdp"; a bare "." is no party."""
+    code = raw.strip().rstrip(".").lower()
+    return _PARTY_SYNONYMS.get(code, code) or None
+
+
+def _parse_vote_report(text: str, vocab: dict) -> list[dict]:
+    """Every vote in one Vantaa Äänestysraportti, English or Finnish; same shape as
+    `parse_vote_pdf` returns.
+
+    One addition: `recorded_parties` gives the party the report prints beside each voter,
+    as lists aligned with `jaa`/`ei`/`tyhja` (None where none is printed). It is the record's
+    own statement, kept separate from the roster-derived `parties`, and positional because the
+    Finnish layout prints surnames only, so two same-surname voters would collide in a map.
     """
     from .parse import _side_kind
 
     text = text.replace("\f", "\n")
-    starts = [m.start() for m in re.finditer(re.escape(_REPORT_MARK), text)]
+    mark = vocab["mark"]
+    header_re = re.compile(
+        rf"{re.escape(mark)}[ \t]*JAA\s*=\s*(?P<a>[^\n]*?)\s+EI\s*=\s*(?P<b>[^\n]*?)\s*$", re.M
+    )
+    section_re = re.compile(rf"{re.escape(vocab['section'])}[^\n]*?§\s*(\d+)")
+    outcome_re = re.compile(r"^\s*(" + "|".join(map(re.escape, vocab["outcomes"])) + r")\s*$")
+    total_re = {
+        key: re.compile(rf"^\s*{re.escape(word)}\s+(\d+)\b", re.M)
+        for word, key in vocab["outcomes"].items()
+    }
+    # Every page repeats the report's title lines ("Meeting Report", "Äänestys Raportti", the
+    # meeting line). They are page furniture, not voters, wherever they fall in a list.
+    furniture = {line.strip() for line in text.splitlines()[:6] if line.strip()}
+
+    starts = [m.start() for m in re.finditer(re.escape(mark), text)]
     votes: list[dict] = []
     for index, start in enumerate(starts):
         end = starts[index + 1] if index + 1 < len(starts) else len(text)
         block = text[start:end]
-        section = _REPORT_SECTION_RE.search(block)
+        section = section_re.search(block)
         section_label = f"§ {section.group(1)}" if section else None
 
         vote: dict = {"jaa": [], "ei": [], "tyhja": [], "source": "aanestyslista"}
-        recorded: dict[str, str] = {}
-        voters_at = block.find(_REPORT_VOTERS_START)
-        # The item-wide totals sit between "Total Voting Results" and the per-party block,
-        # with or without a percentage column; the per-party lines look the same otherwise.
-        totals_at = block.find(_REPORT_TOTALS_START)
-        groups_at = block.find(_REPORT_GROUPS_START)
+        recorded: dict[str, list] = {"jaa": [], "ei": [], "tyhja": []}
+        voters_at = block.find(vocab["voters"])
+        # The item-wide totals sit between the totals heading and the per-party block, with or
+        # without a percentage column; the per-party lines look the same otherwise.
+        totals_at = block.find(vocab["totals"])
+        groups_at = block.find(vocab["groups"])
         head = block[
             totals_at if totals_at != -1 else 0 : groups_at if groups_at != -1 else (
                 voters_at if voters_at != -1 else len(block)
@@ -244,10 +301,14 @@ def _parse_vote_report(text: str) -> list[dict]:
         ]
         if voters_at != -1:
             current: str | None = None
-            for line in block[voters_at + len(_REPORT_VOTERS_START):].splitlines():
-                o = _REPORT_OUTCOME_RE.match(line)
+            awaiting_party = False
+            for line in block[voters_at + len(vocab["voters"]):].splitlines():
+                if line.strip() in furniture or _PAGE_NUMBER_RE.match(line):
+                    continue
+                o = outcome_re.match(line)
                 if o:
-                    current = _REPORT_OUTCOME_KEY[o.group(1)]
+                    current = vocab["outcomes"][o.group(1)]
+                    awaiting_party = False
                     continue
                 if _REPORT_CLOSER_RE.match(line):
                     # The names under "Not Voted" did not vote; stop reading until the next
@@ -256,31 +317,41 @@ def _parse_vote_report(text: str) -> list[dict]:
                     continue
                 if not current:
                     continue
+                if awaiting_party:
+                    p = _REPORT_PARTY_ONLY_RE.match(line)
+                    awaiting_party = False
+                    if p:
+                        recorded[current][-1] = _party_code(p.group("party"))
+                        continue
                 v = _REPORT_VOTER_RE.match(line)
                 if v:
-                    name = re.sub(r"\s+", " ", v.group("name"))
-                    vote[current].append(name)
-                    recorded[name] = v.group("party")
+                    vote[current].append(re.sub(r"\s+", " ", v.group("name")))
+                    party = _party_code(v.group("party"))
+                    recorded[current].append(party)
+                    awaiting_party = party is None
                     continue
                 lone = _REPORT_LONE_NAME_RE.match(line)
                 if lone:
                     # No party column: the vote is still the record's; the party is unknown
                     # here and left to the roster.
                     vote[current].append(re.sub(r"\s+", " ", lone.group("name")))
+                    recorded[current].append(None)
         totals = {}
-        for key, rx in _REPORT_TOTAL_RE.items():
+        for key, rx in total_re.items():
             t = rx.search(head)
             if t:
                 totals[key] = int(t.group(1))
         if {"jaa", "ei"} <= totals.keys():
             totals.setdefault("tyhja", 0)
             vote["totals"] = totals
-        if recorded:
+        if any(p for k in recorded for p in recorded[k]):
             vote["recorded_parties"] = recorded
         if section_label:
             vote["section"] = section_label
+        if "Kyllä" in vocab["outcomes"]:
+            vote["kylla_means_jaa"] = "unverified"  # the crawl checks it against the minutes
 
-        h = _REPORT_HEADER_RE.search(block)
+        h = header_re.search(block)
         if h:
             jaa_label = h.group("a").strip(" ,:.")
             ei_label = h.group("b").strip(" ,:.")
@@ -325,8 +396,9 @@ def parse_vote_pdf(text: str) -> list[dict]:
     """
     from .parse import _side_kind  # shared markers; kept private there on purpose
 
-    if _REPORT_MARK in text:
-        return _parse_vote_report(text)
+    vocab = _report_vocab(text)
+    if vocab:
+        return _parse_vote_report(text, vocab)
 
     section = _SECTION_RE.search(text)
     section_label = f"§ {section.group(1)}" if section else None
