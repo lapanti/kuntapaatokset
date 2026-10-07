@@ -1,0 +1,273 @@
+"""Innofactor CloudNC (Vantaan ja Keravan hyvinvointialue, `vakehyva.cloudnc.fi`).
+
+CloudNC is the newer Dynasty front-end. Despite the name it is server-rendered HTML (ASP.NET
+WebForms), so this engine reads pages like the other two; it writes the same meeting JSON.
+
+    /fi-FI/Toimielimet                          bodies, addressed by name slug
+    /fi-FI/Toimielimet/Aluevaltuusto            every pöytäkirja, grouped by year
+    /fi-FI/Toimielimet/Aluevaltuusto/Kokous_9122024
+                                                one meeting: "Aluevaltuusto, kokous 9.12.2024",
+                                                items as /fi-FI/content/{itemId}/{meetingId}
+    /fi-FI/content/18293/13103                  one item: panels Perustelut, Ehdotus, Päätös,
+                                                Kokouskäsittely; earlier stages in a separate
+                                                "Aikaisempi käsittely" accordion
+
+**Meeting identity.** The meeting slug is the date without zero padding, so 1.12. and 11.2.
+of one year collide. The stable key is the numeric meeting id the item links carry, which a
+meeting page is the only place to learn. `body_page` therefore reads each meeting page once
+(cached, the crawl reuses it) and keys meetings on that id; a slug the body page lists twice
+is reported, never guessed between.
+
+**Item identity.** `"{meetingId}-{itemId}"`, which also rebuilds the item's permalink.
+
+The Swedish site (`/sv-FI/Organ/…`) publishes the same meetings under other item ids; only the
+Finnish one is read, so no roll call is counted twice.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import sys
+
+from . import parse as dynasty
+from .config import Municipality
+
+LANG = "fi-FI"
+
+# Meeting page URLs learned by `body_page`, keyed by (host, numeric meeting id). `crawl_body`
+# lists a body and then crawls its meetings in one process, so the registry is always filled
+# before `meeting` needs it; an offline `reparse` never calls `meeting`.
+_MEETING_URLS: dict[tuple[str, str], str] = {}
+
+
+def base(muni: Municipality) -> str:
+    return f"https://{muni.host}"
+
+
+def _text(fragment: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
+
+
+# --- bodies ------------------------------------------------------------------------------
+
+# The index links bodies relatively ("Toimielimet/Aluehallitus"), other pages absolutely.
+_BODY_LINK_RE = re.compile(rf'href="(?:/{LANG}/)?Toimielimet/([^"/#?]+)"[^>]*>(.*?)</a>', re.S)
+
+
+def parse_bodies(page: str) -> list[dict]:
+    seen: dict[str, str] = {}
+    for slug, name in _BODY_LINK_RE.findall(page):
+        name = _text(name)
+        if slug not in seen and name:
+            seen[slug] = name
+    return [{"id": slug, "name": name} for slug, name in seen.items()]
+
+
+# --- body page -----------------------------------------------------------------------------
+
+_H1_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.S)
+
+
+def meeting_links(page: str, body_slug: str) -> list[str]:
+    """Meeting page paths in the order the body page lists them (newest first)."""
+    rx = re.compile(rf'href="(/{LANG}/Toimielimet/{re.escape(body_slug)}/Kokous_[^"]+)"')
+    return list(dict.fromkeys(rx.findall(page)))
+
+
+# --- meeting page --------------------------------------------------------------------------
+
+# "Aluevaltuusto, kokous 9.12.2024"
+_MEETING_H1_RE = re.compile(r"^(?P<body>.+?),\s*kokous\s+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})", re.I)
+_DOCTYPE_RE = re.compile(r"<h2[^>]*>\s*(Pöytäkirja|Esityslista)\b", re.I)
+_ITEM_LINK_RE = re.compile(
+    rf'href="/{LANG}/content/(?P<item>\d+)/(?P<meeting>\d+)"[^>]*>(?P<title>.*?)</a>', re.S
+)
+_ORDINAL_RE = re.compile(r"^§\s*(\d+)\s*(.*)$")
+
+
+def meeting_id_of(page: str) -> str | None:
+    """The numeric meeting id the page's item links carry, or None (a meeting with no items)."""
+    ids = {m.group("meeting") for m in _ITEM_LINK_RE.finditer(page)}
+    return ids.pop() if len(ids) == 1 else None
+
+
+def parse_meeting(page: str) -> dict:
+    h1 = _H1_RE.search(page)
+    heading = _text(h1.group(1)) if h1 else ""
+    meta = _MEETING_H1_RE.search(heading)
+    doctype = _DOCTYPE_RE.search(page)
+    items = []
+    seen: set[str] = set()
+    for m in _ITEM_LINK_RE.finditer(page):
+        title = _text(m.group("title"))
+        o = _ORDINAL_RE.match(title)
+        if not o:
+            continue  # navigation links, not agenda items
+        item_id = f"{m.group('meeting')}-{m.group('item')}"
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        items.append({"id": item_id, "ordinal": o.group(1), "title": o.group(2).strip()})
+    return {
+        "title": heading or None,
+        "body": meta.group("body").strip() if meta else None,
+        "doctype": doctype.group(1).capitalize() if doctype else None,
+        "date": dynasty.iso_date(meta.group("date")) if meta else None,
+        "items": items,
+    }
+
+
+# --- item page ------------------------------------------------------------------------------
+
+# The item's own panels and the section keys the other engines use. The history accordion's
+# panels are `ucTopicHistory…` and never match these ids.
+_PANELS = {
+    "pnlDescription": "selostus",
+    "pnlDecisionproposal": "paatosehdotus",
+    "pnlDecision": "paatos",
+    "pnlEventhandling": "kasittely",
+}
+_PANEL_START_RE = re.compile(r'<div id="Content_Content_(pnl\w+)"')
+_HISTORY_DESCRIPTION_RE = re.compile(
+    r'<div id="Content_Content_ucTopicHistory\w*_pnlHistoryDescription_\d+"'
+)
+# The item content ends where the attachment lists or the meeting's other items begin.
+_CONTENT_END_RE = re.compile(
+    r'class="[^"]*attachments|<div id="Content_Content_lvOtherTopics|<h2>\s*(?:Liitteet|Oheismateriaali)',
+)
+_HEADING_RE = re.compile(r"^\s*<h3[^>]*>.*?</h3>", re.S)
+
+
+def panels(page: str) -> dict[str, str]:
+    """{section key: panel HTML without its <h3>} for the item's own panels."""
+    end = _CONTENT_END_RE.search(page)
+    limit = end.start() if end else len(page)
+    starts = [(m.start(), m.group(1)) for m in _PANEL_START_RE.finditer(page, 0, limit)]
+    history = [m.start() for m in _HISTORY_DESCRIPTION_RE.finditer(page, 0, limit)]
+    out: dict[str, str] = {}
+    bounds = sorted([s for s, _ in starts] + history + [limit])
+    for start, name in starts:
+        key = _PANELS.get(name)
+        if not key:
+            continue
+        stop = next(b for b in bounds if b > start)
+        body = page[page.index(">", start) + 1 : stop]
+        out[key] = _HEADING_RE.sub("", body, count=1)
+    return out
+
+
+def history_description(page: str) -> str | None:
+    """Perustelut of the earliest stage, used as background when the item has no own one."""
+    m = _HISTORY_DESCRIPTION_RE.search(page)
+    if not m:
+        return None
+    nxt = re.search(r'<div id="Content_Content_ucTopicHistory\w*_pnlHistoryDecision', page[m.end():])
+    body = page[page.index(">", m.start()) + 1 : m.end() + (nxt.start() if nxt else 0)]
+    return _HEADING_RE.sub("", body, count=1)
+
+
+_ATTACHMENT_BLOCK_RE = re.compile(r"<h2>\s*(Liitteet|Oheismateriaali)\s*</h2>(.*?)(?=<h2>|$)", re.S)
+_ATTACHMENT_LINK_RE = re.compile(r'<a href="(/download/[^"]+)"[^>]*>(.*?)</a>', re.S)
+_SIZE_RE = re.compile(r"\(([^()]*?(?:kt|Mt|kB|MB)[^()]*)\)")
+
+
+def parse_attachments(page: str) -> list[dict]:
+    out = []
+    for group, block in _ATTACHMENT_BLOCK_RE.findall(page):
+        for href, label in _ATTACHMENT_LINK_RE.findall(block):
+            text = _text(label)
+            size = _SIZE_RE.search(text)
+            title = _SIZE_RE.sub("", text).strip()
+            out.append({
+                "group": "liite" if group == "Liitteet" else "oheismateriaali",
+                "prefix": None,
+                "title": title,
+                "size": size.group(1).strip() if size else None,
+                "href": href,
+            })
+    return out
+
+
+def parse_item(page: str) -> dict:
+    """The same dict `parse.parse_item` builds from a Dynasty page, from a CloudNC item page."""
+    from . import cloudncvotes  # the roll-call reader; separate because its formats are many
+
+    raw = panels(page)
+    if "selostus" not in raw:
+        background = history_description(page)
+        if background:
+            raw["selostus"] = background
+    sections = {k: dynasty.to_text(v).strip() for k, v in raw.items() if dynasty.to_text(v).strip()}
+    kasittely_html = raw.get("kasittely") or ""
+    votes, directions = cloudncvotes.parse(kasittely_html, sections.get("kasittely"))
+    text = "\n\n".join(sections.values())
+    return {
+        "title": None,
+        "decision": sections.get("paatos"),
+        "sections": sections,
+        "votes": votes,
+        "directions": directions,
+        "proposals": dynasty.parse_proposals(sections.get("kasittely")),
+        "attachments": parse_attachments(page),
+        "lang": "fi",
+        "text_encoding": "ok",
+        "paatos_labels": 1 if "paatos" in sections else 0,
+        "text": text,
+    }
+
+
+# --- engine ----------------------------------------------------------------------------------
+
+
+class Engine:
+    """The crawl-facing interface; `crawl.engine_for` returns one per municipality."""
+
+    def bodies(self, muni: Municipality, fetcher) -> list[dict]:
+        bodies = parse_bodies(fetcher.get(f"{base(muni)}/{LANG}/Toimielimet"))
+        for b in bodies:
+            b["url"] = f"{base(muni)}/{LANG}/Toimielimet/{b['id']}"
+        return bodies
+
+    def body_page(self, muni: Municipality, fetcher, body_id: str) -> dict:
+        page = fetcher.get(f"{base(muni)}/{LANG}/Toimielimet/{body_id}")
+        h1 = _H1_RE.search(page)
+        body = _text(h1.group(1)) if h1 else body_id
+        links = meeting_links(page, body_id)
+        ids: list[str] = []
+        for path in links:
+            url = f"{base(muni)}{path}"
+            mid = meeting_id_of(fetcher.get(url))
+            if mid is None:
+                print(f"  WARNING {url}: no item links, so no meeting id; skipped", file=sys.stderr)
+                continue
+            if mid in ids:
+                continue
+            known = _MEETING_URLS.get((muni.host, mid))
+            if known and known != url:
+                print(f"  WARNING meeting {mid} listed as both {known} and {url}", file=sys.stderr)
+            _MEETING_URLS[(muni.host, mid)] = url
+            ids.append(mid)
+        return {"body": body, "meeting_ids": ids}
+
+    def meeting(self, muni: Municipality, fetcher, meeting_id: str) -> dict:
+        url = _MEETING_URLS.get((muni.host, meeting_id))
+        if url is None:
+            raise KeyError(
+                f"CloudNC meeting {meeting_id} is unknown; crawl it through its body "
+                f"(`body -m {muni.slug} --id <body slug>`), which learns its page"
+            )
+        meeting = parse_meeting(fetcher.get(url))
+        meeting["url"] = url
+        return meeting
+
+    def item_url(self, muni: Municipality, item: dict) -> str:
+        meeting_id, item_id = item["id"].split("-", 1)
+        return f"{base(muni)}/{LANG}/content/{item_id}/{meeting_id}"
+
+    def item_sources(self, muni: Municipality, item: dict, read_text, read_bytes) -> dict | None:
+        page = read_text(self.item_url(muni, item))
+        return None if page is None else {"page": page}
+
+    def parse_item(self, muni: Municipality, sources: dict, meeting: dict) -> dict:
+        return parse_item(sources["page"])

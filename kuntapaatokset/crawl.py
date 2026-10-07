@@ -18,7 +18,7 @@ import requests
 from pathlib import Path
 from urllib.parse import urljoin
 
-from . import ktweb, prosevotes
+from . import cloudnc, ktweb, prosevotes
 from .config import Municipality
 from .elections import build_roster_and_candidates
 from .http import Fetcher, cache_path
@@ -73,7 +73,11 @@ class OncloudosEngine:
 
 
 def engine_for(muni: Municipality):
-    return ktweb.Engine() if muni.engine == "ktweb" else OncloudosEngine()
+    if muni.engine == "ktweb":
+        return ktweb.Engine()
+    if muni.engine == "cloudnc":
+        return cloudnc.Engine()
+    return OncloudosEngine()
 
 
 def _write_json(path: Path, obj: dict | list) -> Path:

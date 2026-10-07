@@ -4,8 +4,9 @@ A municipality is a YAML file under `config/municipalities/<slug>.yaml`. The ros
 join key that turns per-councillor roll-call votes into per-party behavior.
 
 `engine` names the crawler front-end: `oncloudos` (Dynasty/CloudOS, `<subdomain>.oncloudos.com`;
-Kirkkonummi, Espoo) or `ktweb` (Triplan KTweb at `host`; Vantaa). Engines differ in URLs and
-page layout only — every engine writes the same meeting JSON.
+Kirkkonummi, Espoo, Länsi-Uusimaa), `ktweb` (Triplan KTweb at `host`; Vantaa) or `cloudnc`
+(Innofactor CloudNC at `host`; Vantaa-Kerava). Engines differ in URLs and page layout only —
+every engine writes the same meeting JSON.
 
 Rosters are per council term: each Finnish municipal election produces a new council, and a
 councillor can switch parties between terms, so a vote must be attributed with the roster of
@@ -58,6 +59,8 @@ class Municipality:
     def base_url(self) -> str:
         if self.engine == "ktweb":
             return f"https://{self.host}/ktwebbin/dbisa.dll/ktwebscr"
+        if self.engine == "cloudnc":
+            return f"https://{self.host}"
         return f"https://{self.subdomain}.oncloudos.com/cgi/DREQUEST.PHP"
 
     def url(self, **params: str) -> str:
@@ -92,10 +95,10 @@ def load(slug_or_path: str) -> Municipality:
     engine = data.get("engine", "oncloudos")
     if engine == "oncloudos" and not data.get("subdomain"):
         raise ValueError(f"{path}: an oncloudos municipality needs `subdomain`")
-    if engine == "ktweb" and not data.get("host"):
-        raise ValueError(f"{path}: a ktweb municipality needs `host`")
-    if engine not in ("oncloudos", "ktweb"):
-        raise ValueError(f"{path}: unknown engine {engine!r} (oncloudos or ktweb)")
+    if engine in ("ktweb", "cloudnc") and not data.get("host"):
+        raise ValueError(f"{path}: a {engine} municipality needs `host`")
+    if engine not in ("oncloudos", "ktweb", "cloudnc"):
+        raise ValueError(f"{path}: unknown engine {engine!r} (oncloudos, ktweb or cloudnc)")
     for term in terms:
         county = is_county_election(term.election)
         key = "hva_code" if county else "municipality_code"

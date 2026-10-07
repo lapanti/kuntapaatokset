@@ -1,0 +1,25 @@
+slug: vantaa-kerava
+engine: cloudnc
+host: vakehyva.cloudnc.fi
+name: Vantaan ja Keravan hyvinvointialue
+
+# A wellbeing-services county: its council (aluevaltuusto) is elected in the aluevaalit (AV),
+# and the AV candidate files select its candidates by hyvinvointialue code. Vantaa-Kerava = 04:
+# Vantaa and Kerava.
+hva_code: "04"
+
+# Council terms, newest first; see kirkkonummi.yaml for how a meeting is attributed to a term.
+# The first aluevaltuusto sat 2022-03-01 after the January 2022 election; the second, elected
+# with the April 2025 municipal elections, sat 2025-06-01.
+terms:
+  - election: AV-2025
+    start: "2025-06-01"
+  - election: AV-2022
+    start: "2022-03-01"
+
+# Bodies are addressed by name slug (`bodies -m vantaa-kerava`): Aluevaltuusto, Aluehallitus.
+# Only the Finnish site is crawled; the Swedish one (`/sv-FI/Organ/…`) publishes the same
+# meetings under other item ids and would count every roll call twice.
+
+# Manual name->party corrections applied on top of the election-derived roster (they win).
+roster_overrides: {}
