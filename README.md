@@ -150,6 +150,40 @@ missing, rather than emit rows without ids. Vote files stay keyed by name; the t
 offline from them. Which side a vote was on
 still comes only from `votes[].direction`.
 
+### Words vs. actions
+
+```bash
+python3 -m kuntapaatokset words -m kirkkonummi --draft-poles     # add unjudged pool votes to the ledger
+python3 -m kuntapaatokset words -m kirkkonummi --apply-poles j.json --judged-by <who>
+python3 -m kuntapaatokset words -m kirkkonummi --validate
+python3 -m kuntapaatokset words -m kirkkonummi [--person Name] [--topic luonto] [--json] [--write]
+```
+
+`words` compares each joinable person's vaalikone answers with their roll-call votes, per
+topic and term. It is offline and opens `../an external dataset/data/vaalikone.db` read-only.
+
+- **Words**: the answers of the person's own candidacy in the term's own election. A
+  `fallback` candidacy is another election's campaign and is excluded as cross-term. One row
+  per question, stance = `polarity × score`, never averaged across vaalikoneet. A 0 has no sign,
+  and a YLE 0 is `unknown` (a skip or "en osaa sanoa"). The topic/polarity tags are upstream
+  and treated as inferred.
+- **Vote pool**: roll calls on items matched by a motive that `config/topic-map.yaml` aligns
+  with a topic, with a non-`procedural_plain` direction. A round with no direction is counted
+  as unavailable.
+- **Poles**: `config/vote-poles/<muni>.yaml`, one judged row per (item, round, topic):
+  `jaa_pole` pro / anti / none against the topic's `pro` text, with the round's
+  `direction.evidence` and labels copied verbatim (validation fails if a reparse changes them)
+  and a rationale. Judged per vote, never from who voted. Only rows with `reviewed_by` are used
+  unless `--include-draft`.
+- **Cells**: `consistent` / `inconsistent` / `mixed` only where both sides exist;
+  `words_conflicting`, `words_only`, `actions_only` otherwise. `†` = fewer than 3 votes or a
+  single signed answer, `⚠` = a parser-flagged vote. TYHJÄ and `none` are never positions. No
+  per-person score and no party ranking.
+
+The report (`analysis/reports/<muni>-words-vs-actions.{json,md}`) carries vaalikone answers,
+which are GDPR special-category data, so it is gitignored and stays local. The ledger holds no
+vaalikone data and is tracked.
+
 ## Querying what parties drive
 
 ```bash
