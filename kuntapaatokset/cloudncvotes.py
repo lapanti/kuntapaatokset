@@ -31,7 +31,10 @@ _THAT = r"(?:(?:sitä,?\s+)?että\s+)?"
 _ORDER_RE = re.compile(
     rf"\bJAA\s+merkits\w*,?\s+{_THAT}(?P<a>[^\n]{{3,400}}?)"
     rf"(?:\s+(?:ja\s+)?EI\s+(?:merkits\w*,?\s+{_THAT})?|\.\s+(?:EI|Ei)\s+merkits\w*,?\s+{_THAT})"
-    r"(?P<b>[^\n]{3,400}?)\.(?=\s|$)"
+    # The EI side ends at a sentence end: a period not after a digit or "mm", optionally inside
+    # a closing parenthesis, followed by a capital or the end of the line. "Funda Demirin 2.
+    # muutosesityksen", "29.1.2025" and "Osa- alue 2. Yhteisömuotoinen" stay inside the label.
+    r"(?P<b>[^\n]{3,600}?)(?<!\d)(?<!\bmm)\.\)?(?=\s+[A-ZÅÄÖ]|\s*$)"
     r"|^JAA\s*=\s*(?P<a2>[^\n]{3,600})\n(?:[^\n]*\n){0,3}?EI\s*=\s*(?P<b2>[^\n]{3,600})$",
     re.M,
 )

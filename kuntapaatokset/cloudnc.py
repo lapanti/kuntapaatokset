@@ -42,7 +42,7 @@ _MEETING_URLS: dict[tuple[str, str], str] = {}
 
 
 def base(muni: Municipality) -> str:
-    return f"https://{muni.host}"
+    return muni.base_url  # `https://{host}` for cloudnc; one definition, in config
 
 
 def _text(fragment: str) -> str:
@@ -70,9 +70,25 @@ _H1_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.S)
 
 
 def meeting_links(page: str, body_slug: str) -> list[str]:
-    """Meeting page paths in the order the body page lists them (newest first)."""
-    rx = re.compile(rf'href="(/{LANG}/Toimielimet/{re.escape(body_slug)}/Kokous_[^"]+)"')
-    return list(dict.fromkeys(rx.findall(page)))
+    """Meeting page paths in the order the body page lists them (newest first).
+
+    Two meetings whose unpadded dates collide (1.12. and 11.2.) share one path, and the
+    portal itself can then serve only one of them. That is reported, with both labels, rather
+    than resolved: the other meeting is not reachable through this listing."""
+    rx = re.compile(
+        rf'href="(/{LANG}/Toimielimet/{re.escape(body_slug)}/Kokous_[^"]+)"[^>]*>(.*?)</a>', re.S
+    )
+    labels: dict[str, set[str]] = {}
+    for path, label in rx.findall(page):
+        labels.setdefault(path, set()).add(_text(label))
+    for path, seen in labels.items():
+        if len(seen) > 1:
+            print(
+                f"  WARNING {path} is listed for {len(seen)} meetings ({'; '.join(sorted(seen))}); "
+                f"only the one the portal serves is crawled",
+                file=sys.stderr,
+            )
+    return list(labels)
 
 
 # --- meeting page --------------------------------------------------------------------------
@@ -132,28 +148,30 @@ _PANEL_START_RE = re.compile(r'<div id="Content_Content_(pnl\w+)"')
 _HISTORY_DESCRIPTION_RE = re.compile(
     r'<div id="Content_Content_ucTopicHistory\w*_pnlHistoryDescription_\d+"'
 )
-# The item content ends where the attachment lists or the meeting's other items begin.
-_CONTENT_END_RE = re.compile(
-    r'class="[^"]*attachments|<div id="Content_Content_lvOtherTopics|<h2>\s*(?:Liitteet|Oheismateriaali)',
-)
 _HEADING_RE = re.compile(r"^\s*<h3[^>]*>.*?</h3>", re.S)
+_DIV_TAG_RE = re.compile(r"<(/?)div\b[^>]*>", re.I)
+
+
+def _div_inner(page: str, start: int) -> str:
+    """The inner HTML of the <div> opening at `start`, up to its own closing tag. Counting
+    nested divs is what keeps the last panel from running on into the sidebar's list of the
+    meeting's other items and the page footer."""
+    open_end = page.index(">", start) + 1
+    depth = 1
+    for tag in _DIV_TAG_RE.finditer(page, open_end):
+        depth += -1 if tag.group(1) else 1
+        if depth == 0:
+            return page[open_end : tag.start()]
+    return page[open_end:]
 
 
 def panels(page: str) -> dict[str, str]:
     """{section key: panel HTML without its <h3>} for the item's own panels."""
-    end = _CONTENT_END_RE.search(page)
-    limit = end.start() if end else len(page)
-    starts = [(m.start(), m.group(1)) for m in _PANEL_START_RE.finditer(page, 0, limit)]
-    history = [m.start() for m in _HISTORY_DESCRIPTION_RE.finditer(page, 0, limit)]
     out: dict[str, str] = {}
-    bounds = sorted([s for s, _ in starts] + history + [limit])
-    for start, name in starts:
-        key = _PANELS.get(name)
-        if not key:
-            continue
-        stop = next(b for b in bounds if b > start)
-        body = page[page.index(">", start) + 1 : stop]
-        out[key] = _HEADING_RE.sub("", body, count=1)
+    for m in _PANEL_START_RE.finditer(page):
+        key = _PANELS.get(m.group(1))
+        if key and key not in out:
+            out[key] = _HEADING_RE.sub("", _div_inner(page, m.start()), count=1)
     return out
 
 
@@ -162,12 +180,13 @@ def history_description(page: str) -> str | None:
     m = _HISTORY_DESCRIPTION_RE.search(page)
     if not m:
         return None
-    nxt = re.search(r'<div id="Content_Content_ucTopicHistory\w*_pnlHistoryDecision', page[m.end():])
-    body = page[page.index(">", m.start()) + 1 : m.end() + (nxt.start() if nxt else 0)]
-    return _HEADING_RE.sub("", body, count=1)
+    return _HEADING_RE.sub("", _div_inner(page, m.start()), count=1)
 
 
-_ATTACHMENT_BLOCK_RE = re.compile(r"<h2>\s*(Liitteet|Oheismateriaali)\s*</h2>(.*?)(?=<h2>|$)", re.S)
+# "Liitteet", "Liitteet suomeksi", "Oheismateriaali", …
+_ATTACHMENT_BLOCK_RE = re.compile(
+    r"<h2>\s*(Liitteet|Oheismateriaali)[^<]*</h2>(.*?)(?=<h2>|$)", re.S
+)
 _ATTACHMENT_LINK_RE = re.compile(r'<a href="(/download/[^"]+)"[^>]*>(.*?)</a>', re.S)
 _SIZE_RE = re.compile(r"\(([^()]*?(?:kt|Mt|kB|MB)[^()]*)\)")
 
@@ -198,7 +217,7 @@ def parse_item(page: str) -> dict:
         background = history_description(page)
         if background:
             raw["selostus"] = background
-    sections = {k: dynasty.to_text(v).strip() for k, v in raw.items() if dynasty.to_text(v).strip()}
+    sections = {k: t for k, v in raw.items() if (t := dynasty.to_text(v).strip())}
     kasittely_html = raw.get("kasittely") or ""
     votes, directions = cloudncvotes.parse(kasittely_html, sections.get("kasittely"))
     text = "\n\n".join(sections.values())
@@ -215,6 +234,18 @@ def parse_item(page: str) -> dict:
         "paatos_labels": 1 if "paatos" in sections else 0,
         "text": text,
     }
+
+
+def _stored_url(muni: Municipality, meeting_id: str) -> str | None:
+    """The page URL a previous crawl recorded for this meeting, so `meeting --id` can recrawl
+    one already on disk without listing its body first."""
+    import json
+
+    from .crawl import DATA_ROOT
+
+    for path in (DATA_ROOT / muni.slug / "meetings").glob(f"*/{meeting_id}.json"):
+        return json.loads(path.read_text(encoding="utf-8")).get("url")
+    return None
 
 
 # --- engine ----------------------------------------------------------------------------------
@@ -251,7 +282,7 @@ class Engine:
         return {"body": body, "meeting_ids": ids}
 
     def meeting(self, muni: Municipality, fetcher, meeting_id: str) -> dict:
-        url = _MEETING_URLS.get((muni.host, meeting_id))
+        url = _MEETING_URLS.get((muni.host, meeting_id)) or _stored_url(muni, meeting_id)
         if url is None:
             raise KeyError(
                 f"CloudNC meeting {meeting_id} is unknown; crawl it through its body "

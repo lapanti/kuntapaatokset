@@ -108,6 +108,28 @@ class CloudncTest(unittest.TestCase):
         self.assertEqual(d["ei_label"], "Pirkko Leton muutosehdotus: ”Ei.”")
         self.assertEqual(d["ei_kind"], "vastaehdotus")
 
+    def test_order_label_keeps_numbered_subitems(self):
+        html = (
+            "<p>JAA merkitsi pohjaehdotuksen kannattamista EI Pirkko Leton esityksen kannattamista "
+            "(päätökseen 29.1.2025 § 3, Osa- alue 2. Yhteisömuotoinen hätämajoitus.)</p>"
+            "<p>JAA äänesti 1 jäsentä (A B) ja EI äänesti 1 jäsentä (C D).</p>"
+        )
+        _, (d,) = cloudncvotes.parse(html, None)
+        self.assertTrue(d["ei_label"].endswith("Osa- alue 2. Yhteisömuotoinen hätämajoitus"))
+        self.assertIn("Yhteisömuotoinen hätämajoitus.)", d["evidence"])
+
+    def test_panels_end_at_their_own_div(self):
+        page = (
+            '<div id="Content_Content_pnlDecision" class="sortablediv"><h3>Päätös</h3>'
+            "<div><p>Hyväksyttiin.</p></div></div>"
+            '<div class="right-content"><h2>Käsitellyt asiat</h2><a>§ 157 Muu asia</a></div>'
+            "<h2> Liitteet suomeksi </h2>"
+            '<a href="/download/noname/{x}/1">Liite.pdf</a>'
+        )
+        item = cloudnc.parse_item(page)
+        self.assertEqual(item["sections"]["paatos"], "Hyväksyttiin.")
+        self.assertEqual([a["href"] for a in item["attachments"]], ["/download/noname/{x}/1"])
+
     def test_count_before_colon_and_empty_side(self):
         html = (
             "<p>JAA merkitsi pohjaehdotuksen kannattamista ja EI X:n muutosesityksen kannattamista.</p>"
