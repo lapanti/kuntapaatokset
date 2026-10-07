@@ -58,6 +58,15 @@ def genitive_candidates(name: str) -> list[str]:
 class Roster:
     def __init__(self, mapping: dict[str, str]) -> None:
         self._by_name = {normalize(k): v for k, v in mapping.items()}
+        # A call name the candidate file wraps in quotes or parentheses ("Kauppinen Sirpa (Siru)")
+        # is how a report may print the person ("Siru Kauppinen"). It is added as an alternate
+        # "Sukunimi Kutsumanimi" entry, never over an existing one.
+        for raw, party in mapping.items():
+            call = re.search(r'[("]([^)"]+)[)"]', raw)
+            if not call:
+                continue
+            surname = re.split(r'\s*[("]', raw, maxsplit=1)[0].split()[0]
+            self._by_name.setdefault(normalize(f"{surname} {call.group(1)}"), party)
 
     def party(self, name: str) -> str | None:
         key = self.key(name)
@@ -111,6 +120,32 @@ class Roster:
             if party:
                 return candidate, party
         return None, None
+
+    def attributed(self, vote: dict, outcome: str) -> list[tuple[str | None, str | None]]:
+        """`(party, how)` per voter in `vote[outcome]`, in order. `how` is "roster" for the
+        election-data match, "report" where the roster finds nothing but the roll-call report
+        itself printed the voter's party (`recorded_parties`, e.g. Vantaa's surname-only 2022
+        reports), and None when neither knows. The report never overrides the roster: it only
+        fills what the roster cannot place."""
+        recorded = vote.get("recorded_parties")
+        printed = recorded.get(outcome) if isinstance(recorded, dict) else None
+        out = []
+        for index, name in enumerate(vote.get(outcome, [])):
+            party = self.party(name)
+            if party:
+                out.append((party, "roster"))
+                continue
+            stated = printed[index] if isinstance(printed, list) and index < len(printed) else None
+            out.append((stated, "report") if stated else (None, None))
+        return out
+
+    def tally_vote(self, vote: dict, outcome: str) -> dict[str, int]:
+        """`tally` for one outcome of a vote, with report-printed parties filling roster gaps."""
+        counts: dict[str, int] = {}
+        for party, _ in self.attributed(vote, outcome):
+            key = party or "tuntematon"
+            counts[key] = counts.get(key, 0) + 1
+        return counts
 
     def tally(self, names: list[str]) -> dict[str, int]:
         """Count names by party; unmatched names count under the key 'tuntematon'."""

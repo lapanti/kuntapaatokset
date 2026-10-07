@@ -278,6 +278,7 @@ def apply_item(
             # than erase a recorded roll call. The miss has already been reported.
             votes = previous
         if votes:
+            _verify_kylla(item["id"], votes, text_votes)
             _carry_text_rationale(votes, text_votes, parsed["directions"])
             # A named text roll call no report covers (one report per vote and one is missing
             # or unreadable) is kept rather than dropped. A nameless tally is not: the report
@@ -321,7 +322,7 @@ def apply_item(
     directions = parsed["directions"]
     for vi, vote in enumerate(item["votes"], 1):
         vote["parties"] = {
-            outcome: roster.tally(vote[outcome]) for outcome in ("jaa", "ei", "tyhja")
+            outcome: roster.tally_vote(vote, outcome) for outcome in ("jaa", "ei", "tyhja")
         }
         # What JAA/EI meant in this round, or None where the stated order could not be read.
         # Never inferred from the tally — see parse.parse_directions. A vote read from an
@@ -354,6 +355,33 @@ def apply_item(
                     file=sys.stderr,
                 )
     return item
+
+
+def _verify_kylla(item_id: str, votes: list[dict], text_votes: list[dict]) -> None:
+    """Confirm, per round, that a Finnish report's "Kyllä" is the JAA its header names.
+
+    The report counts Kyllä/Ei; its header says "JAA=… EI=…". The two are the same only if the
+    minutes' own tally agrees: some text roll call of the item must state the report's Kyllä
+    count as JAA and its Ei count as EI. Where none does, the round keeps its names but loses
+    its `direction`, and `kylla_means_jaa` records why.
+    """
+    stated = {
+        (t["jaa"], t["ei"]) for v in text_votes if (t := v.get("totals")) and "jaa" in t and "ei" in t
+    }
+    for vote in votes:
+        if vote.get("kylla_means_jaa") != "unverified":
+            continue
+        totals = vote.get("totals") or {}
+        if (totals.get("jaa"), totals.get("ei")) in stated:
+            vote["kylla_means_jaa"] = "verified"
+            continue
+        vote["kylla_means_jaa"] = "no matching tally in the minutes"
+        if vote.pop("direction", None):
+            print(
+                f"  note {item_id}: Kyllä/Ei report {totals} matches no JAA/EI tally in the "
+                f"minutes; direction withheld",
+                file=sys.stderr,
+            )
 
 
 def _carry_text_rationale(
@@ -454,10 +482,11 @@ def _votes_from_attachments(
             continue
         parsed = parse_vote_pdf(text)
         if not parsed:
-            # A scanned report has no text layer; pdftotext returns nothing to read. The roll
+            # A scanned report with no text layer, or a layout no parser recognises. The roll
             # call then stays unrecorded here — the permalink is still in `attachments`.
             print(
-                f"  WARNING {item['id']}: äänestyslista has no readable text, votes skipped: {a['url']}",
+                f"  WARNING {item['id']}: äänestyslista yielded no roll call (no text layer or "
+                f"unrecognised layout), votes skipped: {a['url']}",
                 file=sys.stderr,
             )
         for vote in parsed:

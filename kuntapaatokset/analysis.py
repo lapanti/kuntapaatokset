@@ -50,8 +50,8 @@ def _vote_by_party(vote: dict, roster: Roster) -> dict[str, dict[str, int]]:
     """{party: {jaa, ei, tyhja}} for one vote."""
     by_party: dict[str, dict[str, int]] = defaultdict(lambda: {"jaa": 0, "ei": 0, "tyhja": 0})
     for outcome in ("jaa", "ei", "tyhja"):
-        for name in vote.get(outcome, []):
-            by_party[roster.party(name) or "tuntematon"][outcome] += 1
+        for party, _ in roster.attributed(vote, outcome):
+            by_party[party or "tuntematon"][outcome] += 1
     return dict(by_party)
 
 
@@ -79,7 +79,8 @@ def build_report(muni: Municipality) -> dict:
     agree_same: dict[tuple, int] = defaultdict(int)
     agree_total: dict[tuple, int] = defaultdict(int)
     contested: list[dict] = []
-    coverage = {"own": 0, "fallback": 0, "tuntematon": 0}
+    # `report`: no roster match, party taken from the roll-call report's own printed party.
+    coverage = {"own": 0, "fallback": 0, "report": 0, "tuntematon": 0}
     # How many roll calls have a sourced äänestysjärjestys. Reported alongside every directional
     # output so a reader can see how much of the record supports a directional reading at all.
     direction_coverage = {"parsed": 0, "agent": 0, "unresolved": 0}
@@ -96,11 +97,14 @@ def build_report(muni: Municipality) -> dict:
                 by_party = _vote_by_party(vote, roster or Roster({}))
                 # coverage split: own-term match vs cross-term fallback vs unresolved
                 for outcome in ("jaa", "ei", "tyhja"):
-                    for name in vote.get(outcome, []):
+                    attributed = (roster or Roster({})).attributed(vote, outcome)
+                    for name, (_, how) in zip(vote.get(outcome, []), attributed):
                         if own and own.party(name):
                             coverage["own"] += 1
-                        elif roster and roster.party(name):
+                        elif how == "roster":
                             coverage["fallback"] += 1
+                        elif how == "report":
+                            coverage["report"] += 1
                         else:
                             coverage["tuntematon"] += 1
                 direction = vote.get("direction")
@@ -236,7 +240,13 @@ def render_markdown(report: dict) -> str:
     L.append(
         f"> Puolueosuvuus: {cov.get('own',0)} omalta kaudelta ({100*cov.get('own',0)/cov_tot:.0f}%), "
         f"{cov.get('fallback',0)} kausirajan yli päätellen ({100*cov.get('fallback',0)/cov_tot:.0f}%, "
-        f"kausien vaihdoksen yli palvelevat), {cov.get('tuntematon',0)} tuntematon "
+        f"kausien vaihdoksen yli palvelevat), "
+        + (
+            f"{cov['report']} äänestysraportin ilmoittamasta puolueesta, kun rosteri ei "
+            f"tunnista pelkkää sukunimeä ({100*cov['report']/cov_tot:.0f}%), "
+            if cov.get("report") else ""
+        )
+        + f"{cov.get('tuntematon',0)} tuntematon "
         f"({100*cov.get('tuntematon',0)/cov_tot:.0f}%, mm. lautakuntien ei-ehdokkaat). "
         f"{report.get('suspect_votes_excluded',0)} epävarmaa äänestystä jätetty pois "
         "koontiluvuista (mukana alla, merkitty ⚠).\n"
