@@ -172,13 +172,15 @@ def roster_coverage(muni: Municipality) -> tuple[int, list[str]]:
         meeting = json.loads(path.read_text(encoding="utf-8"))
         if not is_in_term(meeting, muni):
             continue
-        roster = roster_for_meeting(muni, rosters, meeting)
+        roster = roster_for_meeting(muni, rosters, meeting) or Roster({})
         for item in meeting.get("items", []):
             for vote in item.get("votes", []):
                 for outcome in ("jaa", "ei", "tyhja"):
-                    for name in vote.get(outcome, []):
+                    # Same attribution as the tallies: a voter the report itself gives a party
+                    # (`recorded_parties`) is not a roster gap.
+                    for name, (party, _) in zip(vote.get(outcome, []), roster.attributed(vote, outcome)):
                         seen.add(name)
-                        if not (roster and roster.party(name) is not None):
+                        if party is None:
                             unmatched.add(name)
     return len(seen) - len(unmatched), sorted(unmatched)
 
@@ -284,6 +286,13 @@ def apply_item(
             # or unreadable) is kept rather than dropped. A nameless tally is not: the report
             # is the roll call there, even where the minutes' count differs from it by one.
             covered = {(v["totals"]["jaa"], v["totals"]["ei"]) for v in votes if v.get("totals")}
+            # An unconfirmed Kyllä/Ei report may be the minutes' round with JAA and EI the other
+            # way round; it covers that text round too, or the round would be counted twice.
+            covered |= {
+                (v["totals"]["ei"], v["totals"]["jaa"])
+                for v in votes
+                if v.get("totals") and v.get("kylla_means_jaa") not in (None, "verified")
+            }
             for index, tv in enumerate(text_votes):
                 t = tv.get("totals") or {}
                 if (t.get("jaa"), t.get("ei")) in covered or not (tv["jaa"] or tv["ei"]):
@@ -354,6 +363,10 @@ def apply_item(
                     f"  WARNING {item['id']} vote {vi}: names {lengths} != totals {totals}",
                     file=sys.stderr,
                 )
+        elif vote.get("source") == "aanestyslista" and not any(vote[k] for k in ("jaa", "ei", "tyhja")):
+            # A report block that yielded neither totals nor names is not an empty roll call.
+            vote["suspect"] = True
+            print(f"  WARNING {item['id']} vote {vi}: report block read no totals and no names", file=sys.stderr)
     return item
 
 
@@ -372,14 +385,24 @@ def _verify_kylla(item_id: str, votes: list[dict], text_votes: list[dict]) -> No
         if vote.get("kylla_means_jaa") != "unverified":
             continue
         totals = vote.get("totals") or {}
-        if (totals.get("jaa"), totals.get("ei")) in stated:
+        pair = (totals.get("jaa"), totals.get("ei"))
+        if pair[0] is not None and pair[0] == pair[1]:
+            # A tie reads the same either way round, so the minutes cannot confirm which side
+            # Kyllä was — and a tie is where it matters most.
+            reason = "tie: cannot be checked against the minutes"
+        elif pair in stated and pair[::-1] not in stated:
             vote["kylla_means_jaa"] = "verified"
             continue
-        vote["kylla_means_jaa"] = "no matching tally in the minutes"
+        elif pair in stated:
+            # The item also has a round with the reverse counts; the match proves nothing.
+            reason = "ambiguous: the minutes state both orders of these counts"
+        else:
+            reason = "no matching tally in the minutes"
+        vote["kylla_means_jaa"] = reason
         if vote.pop("direction", None):
             print(
-                f"  note {item_id}: Kyllä/Ei report {totals} matches no JAA/EI tally in the "
-                f"minutes; direction withheld",
+                f"  note {item_id}: Kyllä/Ei report {totals} not confirmed as JAA/EI ({reason}); "
+                f"direction withheld",
                 file=sys.stderr,
             )
 

@@ -46,11 +46,11 @@ def _load_meetings(muni: Municipality) -> tuple[list[dict], int]:
     return meetings, skipped
 
 
-def _vote_by_party(vote: dict, roster: Roster) -> dict[str, dict[str, int]]:
-    """{party: {jaa, ei, tyhja}} for one vote."""
+def _vote_by_party(attributed: dict[str, list[tuple]]) -> dict[str, dict[str, int]]:
+    """{party: {jaa, ei, tyhja}} for one vote, from `Roster.attributed` per outcome."""
     by_party: dict[str, dict[str, int]] = defaultdict(lambda: {"jaa": 0, "ei": 0, "tyhja": 0})
-    for outcome in ("jaa", "ei", "tyhja"):
-        for party, _ in roster.attributed(vote, outcome):
+    for outcome, rows in attributed.items():
+        for party, _ in rows:
             by_party[party or "tuntematon"][outcome] += 1
     return dict(by_party)
 
@@ -94,12 +94,14 @@ def build_report(muni: Municipality) -> dict:
         for item in m["items"]:
             for vi, vote in enumerate(item["votes"], 1):
                 n_votes += 1
-                by_party = _vote_by_party(vote, roster or Roster({}))
+                attributed = {
+                    o: (roster or Roster({})).attributed(vote, o) for o in ("jaa", "ei", "tyhja")
+                }
+                by_party = _vote_by_party(attributed)
                 # coverage split: own-term match vs cross-term fallback vs unresolved
                 for outcome in ("jaa", "ei", "tyhja"):
-                    attributed = (roster or Roster({})).attributed(vote, outcome)
-                    for name, (_, how) in zip(vote.get(outcome, []), attributed):
-                        if own and own.party(name):
+                    for name, (_, how) in zip(vote.get(outcome, []), attributed[outcome]):
+                        if how == "roster" and own and own.party(name):
                             coverage["own"] += 1
                         elif how == "roster":
                             coverage["fallback"] += 1

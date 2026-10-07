@@ -260,6 +260,61 @@ Tanja Aidanjuuri            ps
 """
 
 
+VANTAA_FI_REPORT = """\
+                                        Äänestys Raportti
+                      Kaupunginhallituksen kokous 25.4.2022
+
+Äänestyksen tiedot
+
+Kokous:                           Kaupunginhallituksen kokous 25.4.2022
+Aiheen nimi:                  § 13 Vantaan kaupungin
+luottamushenkilötoiminnan eettiset periaatteet
+Äänestyksen nimi:                 JAA=pohjaesitys EI=Lundell
+
+Äänestyksen kokonais tulokset
+
+                             Kyllä                             2         50%
+                             Ei                                2         50%
+                             Tyhjää                            0          0%
+                             DNPV                              0          0%
+
+Puolueiden äänestys tulokset
+
+     sdp.
+                          Kyllä                               1
+                          Ei                                  0
+
+Henkilökohtaiset Äänestys tulokset
+
+Kyllä
+Abdi                                                      sdp.
+Karinen                                                   vas.
+
+Ei
+Kärki                                                     ps.
+                                        Äänestys Raportti
+                      Kaupunginhallituksen kokous 25.4.2022
+                                             Sivu 2 / 2
+Lundell                                                   .
+                                                          ps.
+"""
+
+VANTAA_FI_REPORT_VARIANT = """\
+Äänestyksen nimi:   Asia 24 JAA=hyväksyminen EI=hylkäys
+Aiheen nimi:        § 24 Esimerkki
+Äänestyksen kokonaistulokset
+Jaa                1     50%
+Ei                 1     50%
+Tyhjää             0      0%
+Puolueiden äänestystulokset
+Henkilökohtaiset Äänestystulokset
+Jaa
+Abdi                      sdp.
+Ei
+Kärki                     ps.
+"""
+
+
 class VantaaReportTest(unittest.TestCase):
     """Vantaa's KTweb report: `Vote name: JAA=… EI=…`, names "Etunimi Sukunimi" with party."""
 
@@ -269,7 +324,9 @@ class VantaaReportTest(unittest.TestCase):
         self.assertEqual(first["jaa"], ["Riku Aalto", "Sirpa Siru Kauppinen"])
         self.assertEqual(first["ei"], ["Juha Järä"])
         self.assertEqual(first["tyhja"], ["Paula Lehmuskallio"])  # after a page break
-        self.assertEqual(first["recorded_parties"]["Sirpa Siru Kauppinen"], "vihr")
+        # Positional, aligned with each outcome's names.
+        self.assertEqual(first["recorded_parties"]["jaa"], ["sdp", "vihr"])
+        self.assertEqual(first["recorded_parties"]["tyhja"], ["kok"])
         self.assertEqual(first["section"], "§ 9")
         d = first["direction"]
         self.assertEqual((d["jaa_label"], d["ei_label"]), ("käsittelyn jatkaminen", "palautus"))
@@ -282,9 +339,51 @@ class VantaaReportTest(unittest.TestCase):
         self.assertEqual(second["jaa"], ["Faysal Abdi"])
         self.assertEqual(second["ei"], ["Mika Kasonen"])  # "Not Voted" closes the EI list
         self.assertEqual(second["tyhja"], [])
-        self.assertNotIn("Tanja Aidanjuuri", second["recorded_parties"])
+        self.assertEqual(second["recorded_parties"]["ei"], ["kok"])  # not the Not Voted name
         self.assertEqual(second["direction"]["jaa_kind"], "pohjaehdotus")
         self.assertIsNone(second["direction"]["winner"])
+        self.assertNotIn("kylla_means_jaa", first)
+
+    def test_finnish_report_surnames_and_party_wrap(self):
+        (vote,) = parse_vote_pdf(VANTAA_FI_REPORT)
+        self.assertEqual(vote["jaa"], ["Abdi", "Karinen"])
+        self.assertEqual(vote["ei"], ["Kärki", "Lundell"])  # page title and page number skipped
+        self.assertEqual(vote["recorded_parties"]["jaa"], ["sdp", "vas"])
+        self.assertEqual(vote["recorded_parties"]["ei"], ["ps", "ps"])  # "." then "ps." joined
+        self.assertEqual(vote["totals"], {"jaa": 2, "ei": 2, "tyhja": 0})  # not the "Kyllä 1" per party
+        self.assertEqual(vote["section"], "§ 13")
+        self.assertEqual(vote["kylla_means_jaa"], "unverified")
+        self.assertEqual(vote["direction"]["ei_label"], "Lundell")
+
+    def test_finnish_report_unspaced_headings_jaa_word_and_prefixed_order(self):
+        (vote,) = parse_vote_pdf(VANTAA_FI_REPORT_VARIANT)
+        self.assertEqual(vote["jaa"], ["Abdi"])
+        self.assertEqual(vote["ei"], ["Kärki"])
+        self.assertEqual(vote["totals"], {"jaa": 1, "ei": 1, "tyhja": 0})
+        self.assertNotIn("kylla_means_jaa", vote)  # printed "Jaa", nothing to verify
+        self.assertEqual(vote["direction"]["jaa_label"], "hyväksyminen")
+
+    def test_english_yes_no_report_needs_verifying(self):
+        report = (
+            "Meeting Report\nKaupunginhallituksen kokous 9.5.2022\n"
+            "Vote name:   JAA=muutettu pohjaesitys EI=Rokkasen esitys\n"
+            "Total Voting Results\n   Yes     2    50%\n   No      1   25%\n   Abstain  0  0%\n"
+            "Individual Voting Results\nYes\nAbdi          sdp.\nKarinen       vas.\n"
+            "Meeting Report\nNo\nKasonen       kok.\n"
+        )
+        (vote,) = parse_vote_pdf(report)
+        self.assertEqual((vote["jaa"], vote["ei"]), (["Abdi", "Karinen"], ["Kasonen"]))
+        self.assertEqual(vote["totals"], {"jaa": 2, "ei": 1, "tyhja": 0})
+        self.assertEqual(vote["kylla_means_jaa"], "unverified")
+
+    def test_party_codes(self):
+        from kuntapaatokset.votepdf import _party_code
+
+        self.assertEqual(_party_code("sdp."), "sdp")
+        self.assertEqual(_party_code("sd"), "sdp")
+        self.assertEqual(_party_code("SFP"), "rkp")
+        self.assertEqual(_party_code("vkk"), "vkk")
+        self.assertIsNone(_party_code("."))
 
     def test_report_title_is_a_vote_attachment(self):
         self.assertTrue(is_vote_attachment("Äänestysraportti kv 17.11.2025 § 9"))
