@@ -213,12 +213,6 @@ _REPORT_VOCAB = (
         "totals": ("Total Voting Results", "Äänestystulokset"),
         "groups": ("Group Voting Results", "Äänestystulos ryhmittäin"),
         "voters": ("Individual Voting Results", "Yksilöidyt äänestystulokset"),
-        # 2022 English reports print Yes/No/Abstain; Yes is verified like Kyllä. "Jaa" is JAA.
-        "outcomes": {
-            "JAA": "jaa", "EI": "ei", "Tyhjää": "tyhja",
-            "Yes": "jaa", "No": "ei", "Abstain": "tyhja",
-            "Jaa": "jaa", "Ei": "ei", "Tyhjä": "tyhja",
-        },
     },
     {
         "mark": "Äänestyksen nimi:",
@@ -227,9 +221,26 @@ _REPORT_VOCAB = (
         "totals": ("Äänestyksen kokonais tulokset",),
         "groups": ("Puolueiden äänestys tulokset",),
         "voters": ("Henkilökohtaiset Äänestys tulokset",),
-        # Some Finnish reports print "Jaa" instead of "Kyllä"; only Kyllä needs verifying.
-        "outcomes": {"Kyllä": "jaa", "Jaa": "jaa", "Ei": "ei", "Tyhjää": "tyhja", "Tyhjä": "tyhja"},
     },
+)
+# Outcome words, any case, in every layout: JAA/Jaa/jaa, EI, TYHJÄ/Tyhjää, and the yes-button
+# words Kyllä and Yes, which only the crawl's check against the minutes turns into JAA.
+_OUTCOME_WORDS = {
+    "jaa": "jaa", "kyllä": "jaa", "yes": "jaa",
+    "ei": "ei", "no": "ei",
+    "tyhjää": "tyhja", "tyhjä": "tyhja", "abstain": "tyhja",
+}
+_OUTCOME_RE = re.compile(
+    r"^\s*(" + "|".join(sorted(map(re.escape, _OUTCOME_WORDS), key=len, reverse=True)) + r")\s*$",
+    re.I,
+)
+_YES_BUTTON_RE = re.compile(r"^\s*(?:Kyllä|Yes)\b", re.I | re.M)
+# Page furniture seen in Vantaa reports wherever a page breaks: the report title and the
+# meeting line ("Kaupunginhallituksen kokous 9.5.2022").
+_FURNITURE_RE = re.compile(
+    r"^\s*(?:Meeting Report|Äänestys\s*Raportti|Voting Details|Äänestyksen tiedot"
+    r"|\S.*\bkokous\s+\d{1,2}\.\d{1,2}\.\d{4})\s*$",
+    re.I,
 )
 
 
@@ -301,17 +312,16 @@ def _parse_vote_report(text: str, vocab: dict) -> list[dict]:
         rf"{re.escape(mark)}[^\n]*?\bJAA\s*=\s*(?P<a>[^\n]*?)\s+EI\s*=\s*(?P<b>[^\n]*?)\s*$", re.M
     )
     section_re = re.compile(rf"{re.escape(vocab['section'])}[^\n]*?§\s*(\d+)")
-    outcome_re = re.compile(r"^\s*(" + "|".join(map(re.escape, vocab["outcomes"])) + r")\s*$")
     words_by_key: dict[str, list[str]] = {}
-    for word, key in vocab["outcomes"].items():
+    for word, key in _OUTCOME_WORDS.items():
         words_by_key.setdefault(key, []).append(re.escape(word))
     total_re = {
-        key: re.compile(rf"^\s*(?:{'|'.join(words)})\s+(\d+)\b", re.M)
+        key: re.compile(rf"^\s*(?:{'|'.join(words)})\s+(\d+)\b", re.M | re.I)
         for key, words in words_by_key.items()
     }
     # Every page repeats the report's title lines ("Meeting Report", "Äänestys Raportti", the
-    # meeting line). They are page furniture, not voters, wherever they fall in a list.
-    # The title lines are those printed before the first vote's mark.
+    # meeting line). They are page furniture, not voters, wherever they fall in a list: the
+    # known shapes (`_FURNITURE_RE`), plus whatever this report printed before its first mark.
     first_mark = text.find(mark)
     furniture = {line.strip() for line in text[: max(first_mark, 0)].splitlines() if line.strip()}
 
@@ -348,13 +358,17 @@ def _parse_vote_report(text: str, vocab: dict) -> list[dict]:
             current: str | None = None
             awaiting_party = False
             for line in block[voters_end:].splitlines():
-                if line.strip() in furniture or _PAGE_NUMBER_RE.match(line):
+                if (
+                    line.strip() in furniture
+                    or _PAGE_NUMBER_RE.match(line)
+                    or _FURNITURE_RE.match(line)
+                ):
                     continue
                 if _REPORT_PREAMBLE_RE.match(line):
                     break
-                o = outcome_re.match(line)
+                o = _OUTCOME_RE.match(line)
                 if o:
-                    current = vocab["outcomes"][o.group(1)]
+                    current = _OUTCOME_WORDS[o.group(1).lower()]
                     awaiting_party = False
                     continue
                 if _REPORT_CLOSER_RE.match(line):
@@ -395,7 +409,7 @@ def _parse_vote_report(text: str, vocab: dict) -> list[dict]:
             vote["recorded_parties"] = recorded
         if section_label:
             vote["section"] = section_label
-        if re.search(r"^\s*(?:Kyllä|Yes)\b", block, re.M):
+        if _YES_BUTTON_RE.search(block):
             vote["kylla_means_jaa"] = "unverified"  # the crawl checks it against the minutes
 
         h = header_re.search(block)

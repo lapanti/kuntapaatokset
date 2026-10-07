@@ -376,6 +376,22 @@ class VantaaReportTest(unittest.TestCase):
         self.assertEqual(vote["totals"], {"jaa": 2, "ei": 1, "tyhja": 0})
         self.assertEqual(vote["kylla_means_jaa"], "unverified")
 
+    def test_outcome_words_any_case_and_late_page_titles(self):
+        report = (
+            "Vote name:   JAA=pohja EI=Saimen\n"
+            "Äänestystulokset\n   JAA   1  50%\n   EI    1  50%\n   TYHJÄ  1  0%\n"
+            "Äänestystulos ryhmittäin\n"
+            "Yksilöidyt äänestystulokset\njaa\nAbdi          sdp.\n"
+            "Meeting Report\nKaupunginvaltuuston kokous 27.2.2023\nEI\nKasonen       kok.\n"
+            "TYHJÄ\nNiikko        ps.\n"
+        )
+        (vote,) = parse_vote_pdf(report)
+        self.assertEqual(vote["jaa"], ["Abdi"])
+        self.assertEqual(vote["ei"], ["Kasonen"])  # the late page title is not a voter
+        self.assertEqual(vote["tyhja"], ["Niikko"])
+        self.assertEqual(vote["totals"], {"jaa": 1, "ei": 1, "tyhja": 1})
+        self.assertNotIn("kylla_means_jaa", vote)
+
     def test_party_codes(self):
         from kuntapaatokset.votepdf import _party_code
 
