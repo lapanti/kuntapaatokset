@@ -22,4 +22,16 @@ terms:
 # meetings under other item ids and would count every roll call twice.
 
 # Manual name->party corrections applied on top of the election-derived roster (they win).
-roster_overrides: {}
+roster_overrides:
+  # The minutes write "Sirpa Siru Kauppinen" and "Sirpa Kauppinen"; both AV candidate files
+  # register her by her call name, "Kauppinen Siru", vihr. Same person.
+  "Sirpa Siru Kauppinen": vihr
+  "Sirpa Kauppinen": vihr
+  # The minutes write "Hanna Holmberg"; the candidate files have "Holmberg-Soto Hanna", rkp.
+  "Hanna Holmberg": rkp
+
+# The candidate-file spelling of each overridden name, for `persons` (vaalikone join).
+candidate_aliases:
+  "Sirpa Siru Kauppinen": "Kauppinen Siru"
+  "Sirpa Kauppinen": "Kauppinen Siru"
+  "Hanna Holmberg": "Holmberg-Soto Hanna"
