@@ -58,6 +58,9 @@ tallies are attached to each meeting at crawl time using the rosters on disk.
   third and the first on KTweb (`-m vantaa`; Kaupunginvaltuusto id 55038, Kaupunginhallitus id
   55015). Länsi-Uudenmaan hyvinvointialue is the first county (`-m lansi-uusimaa`, `hva_code: "03"`,
   AV terms; Aluevaltuusto id 3, Aluehallitus id 4; never the Swedish mirror bodies 11 and 547).
+  Vantaan ja Keravan hyvinvointialue runs on CloudNC (`-m vantaa-kerava`, `engine: cloudnc`,
+  `hva_code: "04"`; bodies by slug: `--id Aluevaltuusto`, `--id Aluehallitus`). A CloudNC
+  meeting is learnt through its body page, so crawl meetings with `body`, not `meeting --id`.
   Another portal family needs a new engine module, see `README.md`.
 - **Surname-only prose roll calls** (Länsi-Uusimaa before 2026): "JAA-äänen antoivat … Ahjoniemi,
   Aittakumpu …". `prosevotes` reads them and resolves each surname against the meeting page's

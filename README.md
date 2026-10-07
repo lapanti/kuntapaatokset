@@ -337,15 +337,19 @@ officer (not political) decisions: a separate stream with no party dimension.
 
 ## Adding a municipality
 
-Create `config/municipalities/<slug>.yaml` with the `subdomain` (oncloudos) or `engine: ktweb`
-plus `host` (KTweb), the `municipality_code` (or `hva_code` for a county with AV terms), and the
-`terms` list (each election + the date its council first sat), then:
+Create `config/municipalities/<slug>.yaml` with the `subdomain` (oncloudos) or `engine: ktweb` /
+`engine: cloudnc` plus `host`, the `municipality_code` (or `hva_code` for a county with AV terms),
+and the `terms` list (each election + the date its council first sat), then:
 
 ```bash
 python -m kuntapaatokset roster -m <slug>   # one roster per term, by code
 python -m kuntapaatokset bodies -m <slug>
 ```
 
-No hand-typed roster needed. Works for oncloudos/Dynasty and KTweb/Triplan portals; another
-portal family (CaseM, CloudNC) needs a new engine: a module with the `ktweb.Engine` interface
-that turns its pages into the parsed item dict `crawl.apply_item` consumes.
+No hand-typed roster needed. Works for oncloudos/Dynasty, KTweb/Triplan and Innofactor CloudNC
+portals (`cloudnc.py`; Vantaan ja Keravan hyvinvointialue, bodies addressed by name slug, e.g.
+`body -m vantaa-kerava --id Aluevaltuusto`). CloudNC minutes record roll calls in the item's
+Kokouskäsittely with full names ("Äänestysluettelo: JAA: …", or in parentheses after the
+aluehallitus tally) and the order as "JAA merkitsi … ja EI …" (`cloudncvotes.py`). Another
+portal family (e.g. CaseM) needs a new engine: a module with the `ktweb.Engine` interface that
+turns its pages into the parsed item dict `crawl.apply_item` consumes.
