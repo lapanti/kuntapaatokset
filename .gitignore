@@ -12,9 +12,6 @@ data/**/attachments/
 # The machine backbones they build on (party-behavior.*, issues-scaffold.*) stay tracked.
 analysis/reports/*-issues-parties-drive.md
 
-# Words-vs-actions output carries vaalikone answers (GDPR special-category data): local only.
-analysis/reports/*-words-vs-actions.*
-
 # Python
 __pycache__/
 *.pyc

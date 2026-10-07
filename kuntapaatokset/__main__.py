@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, query, show, words
+from . import config, poles, query, show
 from .analysis import write_report
 from .crawl import (
     crawl_bodies,
@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
 
     query.add_parser(sub, common)
     show.add_parsers(sub, common)
-    words.add_parser(sub, common)
+    poles.add_parser(sub, common)
 
     args = parser.parse_args(argv)
     muni = config.load(args.municipality)
@@ -81,8 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "query":
         return query.run(muni, args)  # offline: reads data/ only
 
-    if args.command == "words":
-        return words.run(muni, args)  # offline: data/ plus an external dataset's db, read-only
+    if args.command == "poles":
+        return poles.run(muni, args)  # offline: reads data/ and config/ only
 
     if args.command == "reparse":
         # Also offline: reads .cache/ only, so a missing page is an error, never a fetch.
