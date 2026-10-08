@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, poles, query, show
+from . import config, person, poles, query, show
 from .analysis import write_report
 from .crawl import (
     crawl_bodies,
@@ -69,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     p_reparse.add_argument("--dry-run", action="store_true", help="report, write nothing")
 
     query.add_parser(sub, common)
+    person.add_parser(sub, common)
     show.add_parsers(sub, common)
     poles.add_parser(sub, common)
 
@@ -83,6 +84,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "poles":
         return poles.run(muni, args)  # offline: reads data/ and config/ only
+
+    if args.command == "person":
+        return person.run(muni, args)  # offline: data/ plus the cache, read-only
 
     if args.command == "reparse":
         # Also offline: reads .cache/ only, so a missing page is an error, never a fetch.
