@@ -104,9 +104,12 @@ def parse_body_page(page: str) -> dict:
 _ITEM_LINK_RE = re.compile(r"page=meetingitem&id=([\d-]+)'[^>]*>(.*?)</a>", re.S | re.I)
 # "<Body> Pöytäkirja|Esityslista DD.MM.YYYY ..." — anything after the date (time, location,
 # Tarkastettu, a ⁄ separator) varies and is ignored. An Esityslista is an agenda for an
-# unheld meeting (no votes/decisions yet); a Pöytäkirja is the minutes.
+# unheld meeting (no votes/decisions yet); a Pöytäkirja is the minutes. A supplementary
+# agenda is titled "Esityslista (+ lisälista) 24.09.2026": the parenthetical sits between
+# the doctype and the date, and is skipped so the meeting keeps its date.
 _META_RE = re.compile(
-    r"^(?P<body>.+?)\s+(?P<doctype>Pöytäkirja|Esityslista)\s+(?P<date>\d{2}\.\d{2}\.\d{4})",
+    r"^(?P<body>.+?)\s+(?P<doctype>Pöytäkirja|Esityslista)(?:\s*\([^)]*\))?\s+"
+    r"(?P<date>\d{2}\.\d{2}\.\d{4})",
 )
 
 
