@@ -576,8 +576,13 @@ _WINNER_RE = re.compile(r"([^.]{3,120}?)\s+sai\s+enemmän\s+ääniä\s+ja\s+voit
 # makes the tally a content-based join key between an order and the vote it governs.
 # Vantaa's hallitus tallies name the voters in between: "annettiin 13 jaa-ääntä (Karinen, …
 # ja Tuomainen) ja 2 ei-ääntä" — one parenthesised run is skipped before the EI count.
+# The converter also drops the hyphen ("14 eiääntä"). `ä` is a word character, so a plain `\b`
+# after EI fails there; the count word is allowed to run straight on into "ääntä".
+_COUNT_END = r"(?:\b|(?=ääntä|äänt))"
 _TALLY_RE = re.compile(
-    r"annettiin\s+(\d+)\s*JAA\b[^()\d]{0,40}?(?:\([^)]*\)[^()\d]{0,20}?)?(\d+)\s*EI\b", re.I | re.S
+    rf"annettiin\s+(\d+)\s*JAA{_COUNT_END}[^()\d]{{0,40}}?(?:\([^)]*\)[^()\d]{{0,20}}?)?"
+    rf"(\d+)\s*EI{_COUNT_END}",
+    re.I | re.S,
 )
 
 # "Vastaehdotuksen kaikkia kohtia ei hyväksytty yksimielisesti, joten puheenjohtaja ilmoitti
@@ -612,10 +617,17 @@ def _side_kind(label: str) -> str:
 
 
 def _tallies_by_order(orders: list[re.Match], own_text: str) -> dict[int, tuple[int, int]]:
-    """The (JAA, EI) tally stated just after each order sentence, where one is readable."""
+    """The (JAA, EI) tally stated just after each order sentence, where one is readable.
+
+    The search stops at the next order sentence. An order whose own tally is unreadable must
+    stay unmatched; reaching past the next order would hand it that round's tally, and with it
+    the next round's vote (Vantaa 2375663: Viilo's order took Karhu's 54–13)."""
     out: dict[int, tuple[int, int]] = {}
     for index, m in enumerate(orders):
-        t = _TALLY_RE.search(own_text, m.end(), m.end() + 900)
+        end = m.end() + 900
+        if index + 1 < len(orders):
+            end = min(end, orders[index + 1].start())
+        t = _TALLY_RE.search(own_text, m.end(), end)
         if t:
             out[index] = (int(t.group(1)), int(t.group(2)))
     return out
