@@ -306,7 +306,8 @@ def resolve_surnames(
 
     Two narrow additions, each recorded on the vote:
     - `aliases` (config `surname_aliases`) corrects a misspelling in the minutes before lookup
-      ("Thure-Toivainen" -> "Thure-Toivanen"); the written form stays in `as_written`.
+      ("Thure-Toivainen" -> "Thure-Toivanen"), only for a written surname that matches nobody
+      in the meeting's own list; the written form stays in `as_written`.
     - `term_participants` is the same body's voting participants across its meetings in this
       term. It is consulted only for a surname that matches *nobody* in the meeting's own list
       (a voter the Osallistujat table omits), only when unique there, and only for a person not
@@ -342,7 +343,11 @@ def resolve_surnames(
                 if whole[part]:
                     out.append(whole[part].pop(0))
                 continue
-            lookup = aliases.get(normalize(part), part)
+            # An alias corrects only a name the meeting's own list lacks: a written surname that
+            # is a voter here stays that voter, even where it is someone else's misspelling.
+            written_n = normalize(part)
+            known = written_n in by_surname or written_n in by_full
+            lookup = part if known else aliases.get(written_n, part)
             full = _resolve_part(lookup, by_surname, by_full) if pool else None
             # Only alongside the meeting's own list: with no list there is nothing to say who
             # attended, and a term-wide match would be a guess presented as a resolution.
