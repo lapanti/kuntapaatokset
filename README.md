@@ -70,6 +70,7 @@ jaa_kind  / ei_kind   pohjaehdotus | vastaehdotus | jatkokasittely | evastys | o
 kind                  substantive | procedural_substantive | procedural_plain
 rationale             a procedural move's stated reason, from Käsittely only
 winner                "jaa" | "ei" | null      source  "parsed" | "agent" | "aanestyslista"
+winner_by             tied counted rounds only: "minutes" | "casting_vote"
 ```
 
 `source: aanestyslista` marks a vote read from an Äänestyslista PDF attachment (Espoo). There
@@ -95,7 +96,30 @@ the candidate roster; a surname that is shared stays as written under `unresolve
 meeting has a table but it omits a voter entirely, that surname falls back to the same body's
 participants across the term, only when unique there (`resolved_from_term`). A meeting page with
 no table resolves nothing and the crawl warns. A misspelling in the minutes is corrected only by a
-documented `surname_aliases` entry in the config.
+documented `surname_aliases` entry in the config, and only for a name the meeting's own table
+lacks: a written surname that is a voter there stays that voter.
+
+Kirkkonummi's committees write a round as one counted sentence with the voters in parentheses:
+"äänet jakautuivat seuraavasti: 6 Jaa-ääntä (Lavanti, …, Hedberg ja Salomaa ) ja 4 Ei-ääntä
+(Piili, …) ja 1 Tyhjä-ääni (Utriainen), jolloin päätösehdotus voitti". `prosevotes.parse_counted`
+reads the whole round from "jakautu…" or "annettiin" over its side groups, in any order and in
+every spelling the clerks used ("2 kpl Jaa-ääniä", "JAA 1 (", "3 TYHJÄÄ (", a list after a
+colon, a missing ")"); a side with no votes is left out of the text and counts 0. It runs only
+where no other layout found a round, so a council item that quotes a committee's round keeps its
+own roll calls. A tally that names nobody is the chair restating the round and yields no vote.
+`totals` holds the stated counts, so a list that does not match its count is `suspect`. Rounds by
+surname (`named_by: "surname"`, with "Jäppinen P." and "P. Jäppinen" resolved by the initial) go
+through the surname resolution above; rounds that give first names ("Tommi Saranpää", "Lankinen
+Arttu") are left to the roster. A round's direction comes from the one `parse._ORDER_RE` sentence
+between the previous round and this one, or stays null; it is never borrowed from a neighbouring
+round. A tie is decided by the chair's vote: where the minutes name the winning side ("jolloin
+puheenjohtajan muutosehdotus voitti") `winner_by` is `minutes`, otherwise the side the meeting's
+`puheenjohtaja` voted on wins with `winner_by: casting_vote`, or the winner stays null.
+
+Of the 140 counted committee rounds in the record, 95 carry a direction. The other 45 state an
+order in a form `parse._ORDER_RE` does not read — "JAA = pohjaehdotus, EI = …" (2022), sides
+in quotes ("äänestävät ”JAA”"), "kannattivat", "eivät kannata", a missing verb, a typo
+("ännestävät", "äänstävät") — which is a parser backlog, not a record without an order.
 
 An order is paired with the vote it governs through the **tally sentence** that follows it
 ("Äänestyksessä annettiin 41 JAA ääntä ja 10 EI ääntä"), because `parse_votes` built that vote's
