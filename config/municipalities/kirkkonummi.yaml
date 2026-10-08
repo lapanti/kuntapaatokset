@@ -29,3 +29,14 @@ roster_overrides:
 # candidacy (vaalikone answers). Linked only to a candidacy of the override's party.
 candidate_aliases:
   "Presnukhina Anna": "Presnukhina Anja"
+
+# Misspellings in the committees' surname roll calls -> the Osallistujat table's spelling.
+# Applied only where the meeting's own table has nobody by the written name.
+surname_aliases:
+  # Yhdyskuntatekniikan lautakunta 19.9.2024 (20241829-4), five rounds: "Valtonen". The table
+  # lists Valtanen Hannu (varajäsen) and no Valtonen; the item's sixth round writes "Valtanen".
+  "Valtonen": "Valtanen"
+  # Same meeting (20241829-3): "Liljeguist"; the table lists Liljequist Kim (jäsen).
+  "Liljeguist": "Liljequist"
+  # Yhdyskuntatekniikan lautakunta 28.9.2023 (20231523-6): "Liljeqvist"; Liljequist Kim (jäsen).
+  "Liljeqvist": "Liljequist"
