@@ -130,6 +130,14 @@ def build_fixture(root: Path, cache: Path, *, poles: bool = False) -> None:
     ])
     m3 = _meeting("M3", "Kunnanvaltuusto", "2026-03-01", [
         _item("M3", 1, "Esityslistan äänestys", votes=[_vote(r25, jaa=[L, T], ei=[M], direction=_direction())]),
+        _item("M3", 2, "Esityslistan evästys",
+              sections={"kasittely": "Lauri Lavanti teki seuraavan evästysehdotuksen: Selvitetään. Evästystä kannatettiin yksimielisesti."},
+              proposals=[{"proposer": "Lauri Lavanti", "kind": "evastysehdotus", "text": "Selvitetään", "source": "introduction", "party": "vihr"}]),
+        _item("M3", 3, "Esityslistan tiedoksianto", sections={"paatos": "Merkittiin tiedoksi."}),
+    ], doctype="Esityslista")
+    # An agenda of his body that never names him: read with --provisional, nothing of his in it.
+    m7 = _meeting("M7", "Kunnanvaltuusto", "2026-04-01", [
+        _item("M7", 1, "Toisten äänestys", votes=[_vote(r25, jaa=[T, K], ei=[M], direction=_direction())]),
     ], doctype="Esityslista")
     m4 = _meeting("M4", "Toimitilapalvelujen lautakunta", "2024-03-01", [
         _item("M4", 1, "Varajäsenenä", votes=[_vote(r21, jaa=[L, T], ei=[M], direction=_direction(), named_by="surname", unresolved=["Tuntematon"])]),
@@ -142,6 +150,7 @@ def build_fixture(root: Path, cache: Path, *, poles: bool = False) -> None:
     _write(data, "meetings/kunnanvaltuusto/M3.json", m3)
     _write(data, "meetings/toimitilapalvelujen-lautakunta/M4.json", m4)
     _write(data, "meetings/kunnanvaltuusto/M5.json", m5)
+    _write(data, "meetings/kunnanvaltuusto/M7.json", m7)
     cache.mkdir(parents=True, exist_ok=True)
     cache_path(cache, m1["url"]).write_text(PARTICIPANTS_PAGE.format(name="Lavanti Lauri", role="jäsen"), encoding="utf-8")
     cache_path(cache, m4["url"]).write_text(PARTICIPANTS_PAGE.format(name="Lavanti Lauri", role="varajäsen"), encoding="utf-8")
@@ -276,6 +285,27 @@ class ProposalsTest(PersonFixture):
         self.assertEqual(out["M1-4"]["proposer"], "Lauri Lavannin")  # matched through resolve_proposer
         self.assertEqual([d["ids"] for d in rec["dq"] if d["code"] == "proposal_outcome_unknown"], [["M1-6"]])
 
+    def test_surname_only_label_counts_unless_a_namesake_proposed_too(self):
+        surname_re, full_re = person.name_patterns("Lavanti", "Lauri")
+        mine = {"proposer": "Lauri Lavanti", "kind": "vastaehdotus", "text": "Lisätään"}
+        palautus = {"proposer": "Lauri Lavanti", "kind": "palautusehdotus", "text": "Palautetaan"}
+        other = {"proposer": "Matti Muu", "kind": "vastaehdotus", "text": "Poistetaan"}
+        rounds = [
+            {"totals": {"jaa": 6, "ei": 4, "tyhja": 0}, "direction": _direction(ei_label="Lavannin palautusehdotusta", winner="jaa")},
+            {"totals": {"jaa": 4, "ei": 6, "tyhja": 0}, "direction": _direction(ei_label="Lavannin muutosehdotusta")},
+        ]
+        item = {"id": "X-1", "sections": {}, "proposals": [mine, palautus, other], "votes": rounds}
+        # The label's kind noun keeps the palautus round for the palautusehdotus only.
+        self.assertEqual(person.proposal_outcome(item, palautus, full_re, surname_re)[0], "lost_vote")
+        outcome, evidence = person.proposal_outcome(item, mine, full_re, surname_re)
+        self.assertEqual((outcome, evidence["vote"]), ("won_vote", "X-1-v2"))
+        # A namesake among the proposers: the surname alone no longer names this person.
+        namesake = {**item, "proposals": [mine, other, {"proposer": "Liisa Lavanti", "kind": "evastysehdotus", "text": "x"}]}
+        self.assertEqual(person.proposal_outcome(namesake, mine, full_re, surname_re)[0], "unknown")
+        # The full name still does.
+        named = {**namesake, "votes": [{"totals": {"jaa": 4, "ei": 6, "tyhja": 0}, "direction": _direction(ei_label="Lauri Lavannin muutosehdotusta")}]}
+        self.assertEqual(person.proposal_outcome(named, mine, full_re, surname_re)[0], "won_vote")
+
 
 class InitiativesDissentsMentionsTest(PersonFixture):
     def test_initiatives_are_one_per_reference_in_date_order(self):
@@ -328,6 +358,36 @@ class PolesTest(PersonFixture):
         self.assertEqual(next(p for p in rec["participated"] if p["item"] == "M1-1")["pole"][0]["topic"], "luonto")
 
 
+class ProvisionalTest(PersonFixture):
+    def test_default_output_carries_no_provisional_rows(self):
+        rec = self.build(name="Lavanti Lauri")
+        self.assertFalse(any("provisional" in row for key in ("votes", "proposals", "participated") for row in rec[key]))
+        self.assertEqual(rec["_meta"]["provisional"]["enabled"], False)
+        self.assertEqual(rec["_meta"]["provisional"]["meetings"], [])
+
+    def test_flag_adds_flagged_rows_from_agendas_of_his_bodies(self):
+        rec = self.build(name="Lavanti Lauri", provisional=True)
+        v = {r["id"]: r for r in rec["votes"]}
+        self.assertEqual(len(v), 9)
+        self.assertEqual((v["M3-1-v1"]["provisional"], v["M3-1-v1"]["his_side"], v["M3-1-v1"]["with_winner"]), (True, "JAA", True))
+        self.assertNotIn("provisional", v["M1-1-v1"])
+        prop = next(p for p in rec["proposals"] if p["item"] == "M3-2")
+        self.assertEqual((prop["provisional"], prop["outcome"]), (True, "adopted_unanimously"))
+        part = {p["item"]: p for p in rec["participated"] if p.get("provisional")}
+        self.assertEqual(sorted(part), ["M3-1", "M3-2", "M3-3"])
+        self.assertEqual((part["M3-3"]["decided_by"], part["M3-3"]["presence_from"]), ("consensus", "named_in_meeting"))
+        self.assertEqual(len(rec["participated"]), 15)
+        # M7 is his body's agenda but names him nowhere: read, listed, nothing counted.
+        meta = rec["_meta"]["provisional"]
+        self.assertEqual([(m["id"], m["doctype"], m["roll_calls"], m["names_person"]) for m in meta["meetings"]],
+                         [("M3", "Esityslista", 1, True), ("M7", "Esityslista", 1, False)])
+        self.assertEqual((meta["votes"], meta["proposals"], meta["participated"]), (1, 1, 3))
+        self.assertNotIn("M7-1", {p["item"] for p in rec["participated"]})
+        excluded = next(d for d in rec["dq"] if d["code"] == "excluded_meetings")["meetings"]
+        self.assertEqual([(m["id"], m.get("provisional")) for m in excluded], [("M3", True), ("M7", True)])
+        self.assertEqual(rec["summary"]["votes"], 9)
+
+
 class DqTest(PersonFixture):
     def test_excluded_meetings_and_absent_poles(self):
         rec = self.build(name="Lavanti Lauri")
@@ -335,7 +395,9 @@ class DqTest(PersonFixture):
         self.assertIn("poles_absent", codes)
         self.assertEqual(codes["excluded_meetings"]["meetings"], [
             {"id": "M3", "date": "2026-03-01", "body": "Kunnanvaltuusto", "doctype": "Esityslista",
-             "roll_calls": 1, "names_person": 1, "reason": "doctype"}])
+             "roll_calls": 1, "names_person": 1, "reason": "doctype"},
+            {"id": "M7", "date": "2026-04-01", "body": "Kunnanvaltuusto", "doctype": "Esityslista",
+             "roll_calls": 1, "names_person": 0, "reason": "doctype"}])
         self.assertEqual(codes["attendance_from"]["date"], "2024-03-01")
         self.assertEqual(codes["attendance_pages_uncached"]["count"], 1)
         self.assertEqual(codes["no_direction"]["ids"], ["M1-1-v5"])
@@ -363,6 +425,11 @@ class CliTest(PersonFixture):
             self.assertEqual(cli.main(["person", "-m", str(yaml_path), "--cache-dir", str(self.cache),
                                        "--result-id", ID_2025, ID_2021]), 0)
         self.assertIn("Roll calls (his_side is raw", text.getvalue())
+        prov = io.StringIO()
+        with patch.object(cli, "Fetcher", side_effect=AssertionError("Fetcher built")), contextlib.redirect_stdout(prov):
+            self.assertEqual(cli.main(["person", "-m", str(yaml_path), "--cache-dir", str(self.cache),
+                                       "--name", "Lavanti Lauri", "--provisional", "--json"]), 0)
+        self.assertEqual(json.loads(prov.getvalue())["_meta"]["counts"]["votes"], 9)
         err = io.StringIO()
         with patch.object(cli, "Fetcher", side_effect=AssertionError("Fetcher built")), contextlib.redirect_stderr(err):
             self.assertEqual(cli.main(["person", "-m", str(yaml_path), "--result-id", "kunta-2025:999:404"]), 2)

@@ -31,6 +31,11 @@ What is computed and what is not:
   order sentence names the person's proposal → `won_vote` / `lost_vote`, else `unknown`.
 - `summary` rates are over the person's non-suspect, non-TYHJÄ rounds; the percentiles rank
   them among every voter of the same terms with at least `MIN_POOL_VOTES` such rounds.
+- `--provisional` also reads the in-term Esityslista meetings of the person's bodies (checked
+  minutes not yet published): their roll calls, proposals and, where the agenda itself names
+  the person in a roll call or a proposal, participation. Every such row carries
+  `provisional: true`, `_meta.provisional` lists the meetings with their doctype, and `dq`
+  still lists them as excluded from the record proper. Off by default.
 """
 
 from __future__ import annotations
@@ -46,7 +51,7 @@ from . import crawl
 from .config import Municipality
 from .http import cache_path
 from .issues import norm_party
-from .parse import parse_dissents
+from .parse import _proposal_kind, parse_dissents
 from .roster import Roster, normalize
 
 # Fewer roll calls than this and a rate is an anecdote: the pool for percentiles excludes
@@ -247,6 +252,28 @@ def _attendance(muni: Municipality, meetings, keys: set[str], cache_dir) -> tupl
     return present, stats
 
 
+def _named_in(meeting: dict, keys: set[str]) -> bool:
+    """Whether the meeting's own text places the person there: a roll call or a proposal."""
+    for item in meeting.get("items") or []:
+        for vote in item.get("votes") or []:
+            for outcome in ("jaa", "ei", "tyhja"):
+                if any(normalize(n) in keys for n in vote.get(outcome, [])):
+                    return True
+        if any(_is_person(p.get("proposer"), keys) for p in item.get("proposals") or []):
+            return True
+    return False
+
+
+def _person_bodies(muni: Municipality, meetings, present: dict, keys: set[str]) -> set[str]:
+    """Body dirs the minutes record places the person in: an Osallistujat row, or a roll call or
+    proposal in an in-term Pöytäkirja."""
+    out = {body_dir for body_dir, m in meetings if m["id"] in present}
+    for body_dir, m in meetings:
+        if body_dir not in out and crawl.is_in_term(m, muni) and _named_in(m, keys):
+            out.add(body_dir)
+    return out
+
+
 def _side(counts: dict) -> str | None:
     if counts.get("jaa", 0) > counts.get("ei", 0):
         return "JAA"
@@ -336,10 +363,31 @@ def _sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?])\s+", text) if s]
 
 
-def proposal_outcome(item: dict, proposal: dict, full_re: re.Pattern[str] | None) -> tuple[str, dict]:
+def proposal_outcome(
+    item: dict, proposal: dict, full_re: re.Pattern[str] | None, surname_re: re.Pattern[str] | None = None
+) -> tuple[str, dict]:
     """`(outcome, evidence)` for one of the person's proposals, read from the handling text
-    after it and from the item's rounds. Never guessed: no readable statement -> `unknown`."""
+    after it and from the item's rounds. Never guessed: no readable statement -> `unknown`.
+
+    A round's order sentence names the proposal when its label carries the person's full name
+    ("Lauri Lavannin muutosehdotusta"), or the surname alone ("Lavannin muutosehdotusta")
+    provided no other proposer in the item shares it, and the label's kind noun — where it has
+    one — is the proposal's own kind, so a palautusehdotus never claims a muutosehdotus round.
+    """
     kasittely = re.sub(r"\s+", " ", (item.get("sections") or {}).get("kasittely") or "")
+    proposals = item.get("proposals") or []
+    namesakes = [
+        p for p in proposals
+        if p.get("proposer") != proposal.get("proposer") and surname_re and surname_re.search(p.get("proposer") or "")
+    ]
+    surname_ok = surname_re is not None and not namesakes
+
+    def names_this(label: str | None) -> bool:
+        if not label:
+            return False
+        named = bool(full_re and full_re.search(label)) or bool(surname_ok and surname_re.search(label))
+        label_kind = _proposal_kind(label)
+        return named and (label_kind is None or label_kind == proposal.get("kind"))
     starts = []
     for p in item.get("proposals") or []:
         probe = (p.get("text") or "")[:40]
@@ -363,9 +411,9 @@ def proposal_outcome(item: dict, proposal: dict, full_re: re.Pattern[str] | None
     for index, vote in enumerate(item.get("votes") or [], 1):
         direction = vote.get("direction") or {}
         side = None
-        if full_re and full_re.search(direction.get("jaa_label") or ""):
+        if names_this(direction.get("jaa_label")):
             side = "JAA"
-        elif full_re and full_re.search(direction.get("ei_label") or ""):
+        elif names_this(direction.get("ei_label")):
             side = "EI"
         elif kind_side and len(same_kind) == 1:
             if direction.get("jaa_kind") == kind_side and direction.get("ei_kind") != kind_side:
@@ -434,6 +482,7 @@ def build(
     name: str | None = None,
     result_ids=(),
     cache_dir: str | Path = ".cache",
+    provisional: bool = False,
 ) -> dict:
     persons = load_persons(muni)
     identities, names, dq = resolve_identity(persons, name=name, result_ids=result_ids)
@@ -456,6 +505,8 @@ def build(
     meetings = _meetings(muni)
     present, attendance = _attendance(muni, meetings, keys, cache_dir)
     poles_by_round, poles_meta = _load_poles(muni)
+    person_bodies_pre = _person_bodies(muni, meetings, present, keys) if provisional else set()
+    provisional_meetings: list[dict] = []
 
     roles: dict[tuple[str, str], dict] = {}
     participated: list[dict] = []
@@ -481,6 +532,20 @@ def build(
         is_minutes = meeting.get("doctype") == "Pöytäkirja"
         n_poytakirja += is_minutes
         n_in_term += in_term
+        # An agenda of the person's body, read only on request: its roll calls, proposals and
+        # participation are the draft record, flagged on every row.
+        named_in_meeting = provisional and _named_in(meeting, keys)
+        is_provisional = (
+            provisional and meeting.get("doctype") == "Esityslista" and term is not None
+            and (body_dir in person_bodies_pre or named_in_meeting)
+        )
+        counted = (is_minutes and in_term) or is_provisional
+        flag = {"provisional": True} if is_provisional else {}
+        if is_provisional:
+            provisional_meetings.append({"id": meeting["id"], "date": date, "body": body,
+                                         "doctype": meeting.get("doctype"),
+                                         "roll_calls": sum(len(i.get("votes") or []) for i in meeting.get("items") or []),
+                                         "names_person": named_in_meeting})
         role = present.get(meeting["id"])
         if role:
             bodies_seen.add(body_dir)
@@ -500,7 +565,7 @@ def build(
                 written = next((n for n in (vote.get("jaa", []) + vote.get("ei", []) + vote.get("tyhja", [])) if normalize(n) in keys), None)
                 if written:
                     names_in_rounds += 1
-                if not (is_minutes and in_term):
+                if not counted:
                     continue
                 if election not in terms:
                     # The written name in a term the query's candidacies do not cover: the
@@ -543,16 +608,21 @@ def build(
                     "suspect": suspect,
                     "named_by": vote.get("named_by") or "full_name",
                     "unresolved": vote.get("unresolved") or [],
+                    **flag,
                 }
                 votes.append(row)
                 own_rounds.append(row)
 
-            if role and is_minutes:
+            # Participation needs evidence of presence: the Osallistujat table for minutes; for
+            # an agenda only its own text naming the person in a roll call or a proposal.
+            attended = bool(role) if is_minutes else (is_provisional and named_in_meeting)
+            if attended:
                 placements = [p for r in own_rounds if r["pole"] for p in r["pole"]]
                 participated.append({**base, "decided_by": "vote" if item_votes else "consensus",
-                                     "voted": bool(own_rounds), "pole": placements or None})
+                                     "voted": bool(own_rounds), "pole": placements or None,
+                                     **({**flag, "presence_from": "named_in_meeting"} if is_provisional else {})})
 
-            if is_minutes:
+            if is_minutes or is_provisional:
                 for p in item.get("proposals") or []:
                     proposer = p.get("proposer")
                     if not proposer:
@@ -560,11 +630,12 @@ def build(
                     nominative = roster.resolve_proposer(proposer)[0] if roster else None
                     if not (_is_person(proposer, keys) or _is_person(nominative, keys)):
                         continue
-                    outcome, evidence = proposal_outcome(item, p, full_re)
+                    outcome, evidence = proposal_outcome(item, p, full_re, surname_re)
                     proposals.append({**base, "term": election, "kind": p.get("kind"), "text": p.get("text"),
                                       "party": norm_party(p["party"]) if p.get("party") else None,
-                                      "proposer": proposer, "outcome": outcome, "evidence": evidence})
+                                      "proposer": proposer, "outcome": outcome, "evidence": evidence, **flag})
 
+            if is_minutes:
                 ini = item.get("initiative")
                 if ini:
                     named_as = None
@@ -603,18 +674,20 @@ def build(
             excluded.append({"id": meeting["id"], "date": date, "body": body, "doctype": meeting.get("doctype"),
                              "roll_calls": sum(len(i.get("votes") or []) for i in meeting.get("items") or []),
                              "names_person": names_in_rounds,
-                             "reason": "doctype" if not is_minutes else "out_of_term"})
+                             "reason": "doctype" if not is_minutes else "out_of_term", **flag})
 
     # Excluded-doctype meetings of the person's bodies, also where the person is not named.
     person_bodies = bodies_seen | {b for r in roles.values() for b in [r["body_dir"]]}
     listed = {e["id"] for e in excluded}
+    provisional_ids = {m["id"] for m in provisional_meetings}
     for body_dir, meeting in meetings:
         if body_dir in person_bodies and meeting.get("doctype") != "Pöytäkirja" and meeting["id"] not in listed:
             n_rounds = sum(len(i.get("votes") or []) for i in meeting.get("items") or [])
             if n_rounds:
                 excluded.append({"id": meeting["id"], "date": meeting.get("date"), "body": meeting.get("body"),
                                  "doctype": meeting.get("doctype"), "roll_calls": n_rounds, "names_person": 0,
-                                 "reason": "doctype"})
+                                 "reason": "doctype",
+                                 **({"provisional": True} if meeting["id"] in provisional_ids else {})})
     excluded.sort(key=lambda e: (e["date"] or "", e["id"]))
 
     role_rows = sorted(roles.values(), key=lambda r: (r["first"], r["body"], r["role"]))
@@ -697,6 +770,15 @@ def build(
             "data": {"meetings": len(meetings), "poytakirja": n_poytakirja, "in_term": n_in_term},
             "attendance": attendance,
             "poles": poles_meta,
+            "provisional": {
+                "enabled": provisional,
+                "meetings": provisional_meetings,
+                "votes": sum(1 for v in votes if v.get("provisional")),
+                "proposals": sum(1 for p in proposals if p.get("provisional")),
+                "participated": sum(1 for p in participated if p.get("provisional")),
+                "detail": "Esityslista meetings of the person's bodies, read with --provisional: checked"
+                          " minutes not yet published; every row from them carries provisional: true",
+            },
             "counts": {
                 "roles": len(role_rows), "presence_meetings": sum(p["meetings"] for p in presence),
                 "participated": len(participated), "votes": len(votes), "proposals": len(proposals),
@@ -710,6 +792,7 @@ def build(
                 "solo": "against the own group's majority and the only group member on that side",
                 "percentile": "share of the pool at or below the value, ties half, 0-100",
                 "pole": "null without placed-votes.json or a placement; else one row per topic",
+                "provisional": "the row comes from an Esityslista (unchecked draft minutes); absent otherwise",
             },
             "caller_must": CALLER_MUST,
         },
@@ -754,14 +837,15 @@ def render_text(record: dict) -> str:
         for v in record["votes"]:
             d = v["direction"]
             meaning = f"JAA = {d['jaa_label']} | EI = {d['ei_label']}" if d else "äänestysjärjestys ei luettavissa"
-            mark = " ⚠" if v["suspect"] else ""
+            mark = (" ⚠" if v["suspect"] else "") + (" (prov.)" if v.get("provisional") else "")
             lines.append(f"  {v['date']} {v['id']}{mark} {v['his_side']}  group {v['own_group']['party']} {v['own_group']['majority']}"
                          f"  winner {v['winning_side']}  {meaning}")
             lines.append(f"    {v['url']}")
     if record["proposals"]:
         lines += ["", "Proposals:"]
         for p in record["proposals"]:
-            lines.append(f"  {p['date']} {p['item']} {p['kind']}: {p['outcome']}  {(p['text'] or '')[:100]}")
+            prov = " (prov.)" if p.get("provisional") else ""
+            lines.append(f"  {p['date']} {p['item']}{prov} {p['kind']}: {p['outcome']}  {(p['text'] or '')[:100]}")
     if record["initiatives"]:
         lines += ["", "Initiatives (by reference):"]
         for i in record["initiatives"]:
@@ -778,6 +862,10 @@ def render_text(record: dict) -> str:
         lines.append(f"  {metric}: {s[metric]}  percentile {b[metric]['percentile']} (pool n={b[metric]['n']}, median {b[metric]['median']})")
     if s["low_n"]:
         lines.append(f"  † fewer than {MIN_POOL_VOTES} rounds: anecdotal")
+    prov = meta["provisional"]
+    if prov["enabled"]:
+        lines.append(f"  (prov.) {prov['votes']} rounds, {prov['proposals']} proposals, {prov['participated']} items "
+                     f"from {len(prov['meetings'])} Esityslista meeting(s): unchecked draft minutes")
     lines += ["", "dq:"] + [f"  - {json.dumps(d, ensure_ascii=False)[:200]}" for d in record["dq"]]
     lines += ["", "The caller must:"] + [f"  {n}. {s}" for n, s in enumerate(CALLER_MUST, 1)]
     return "\n".join(lines)
@@ -792,13 +880,19 @@ def add_parser(sub, common) -> None:
     who.add_argument("--name", default=None, help='written name, "Sukunimi Etunimi"')
     who.add_argument("--result-id", dest="result_ids", nargs="+", default=None,
                      help="vaalit.fi election_results id(s), e.g. kunta-2025:257:133")
+    p.add_argument(
+        "--provisional", action="store_true",
+        help="also roll calls, proposals and participation from Esityslista meetings of the person's"
+             " bodies (checked minutes not yet published); every such row carries provisional: true",
+    )
     p.add_argument("--json", action="store_true", help="emit the record as JSON")
 
 
 def run(muni: Municipality, args) -> int:
     try:
         record = build(
-            muni, name=args.name, result_ids=tuple(args.result_ids or ()), cache_dir=args.cache_dir
+            muni, name=args.name, result_ids=tuple(args.result_ids or ()), cache_dir=args.cache_dir,
+            provisional=bool(getattr(args, "provisional", False)),
         )
     except KeyError as exc:
         print(exc.args[0], file=sys.stderr)
