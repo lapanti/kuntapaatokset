@@ -22,6 +22,10 @@ the same vote and direction shapes. Two things differ from the other text layout
   previous round's names and its own. A round's direction comes only from the order sentences
   inside that segment, and only when there is exactly one JAA and one EI sentence. Anything
   else is left null rather than paired by position across rounds.
+
+Kirkkonummi's committees use a second layout, a counted sentence with the voters in
+parentheses ("äänet jakautuivat seuraavasti: 6 Jaa-ääntä (Lavanti, …)"). `parse_counted` reads
+it; see the section of that name below.
 """
 
 from __future__ import annotations
@@ -223,6 +227,353 @@ def _direction(segment, tally, vote, rationale_re, side_kind) -> dict | None:
                 direction["conflict"] = tally_text
                 vote["suspect"] = True
     return direction
+
+
+# --- counted roll calls (Kirkkonummi committees) -------------------------------------------
+#
+# Kirkkonummi's lautakunnat minute a roll call as one counted sentence that lists each side's
+# voters in parentheses, usually by surname:
+#
+#     Puheenjohtaja päätti äänestyksen ja totesi, että äänet jakautuivat seuraavasti: 6 Jaa-ääntä
+#     (Lavanti, Jeremejew, Björkqvist, Granström, Hedberg ja Salomaa ) ja 4 Ei-ääntä (Piili,
+#     Oksanen, Kari ja Ekman) ja 1 Tyhjä-ääni (Utriainen), jolloin päätösehdotus voitti.
+#
+# Every part varies by clerk and year: "JAA-ääntä", "EI- ääntä", "2 kpl Jaa-ääniä", "Jaa-ääniä
+# 2 kpl", bare "2 JAA (" and "JAA 1 (", "3 TYHJÄÄ (", the sides in any order, a side with no
+# votes left out or written "ja 0 JAA-ääntä." without a list, a list after a colon instead of in
+# parentheses ("4 JAA -ääntä : Sanni Jäppinen, …"), the names after the tally ("annettiin kaksi
+# (2) ’JAA’ -ääntä … JAA: Lankinen Arttu, …"), a missing ")", and the document converter's stray
+# spaces ("5 E I-ääntä", "0 TY HJÄ"). A pattern per side, run over the whole text, cannot tell a
+# group from a restated tally or end a list that lost its ")", so a round is read whole, like
+# `ktweb._INLINE_VOTE_RE` but in any side order: it starts at "jakautu…" or "annettiin" and runs
+# over consecutive side groups.
+
+_C_WORDS = "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True))
+_C_COUNT = rf"(?:(?P<n>\d+)|(?P<w>{_C_WORDS})(?:\s*\(\s*(?P<p>\d+)\s*\))?)"
+_C_QUOTE = r"[’'\"”“]?"
+# One stray space inside a side word: "E I", "TYHJ Ä", "TY HJÄ".
+_C_SIDE = r"(?P<side>J\s?A\s?A|E\s?I|T\s?Y\s?H\s?J\s?Ä\s?Ä?|POISSA)"
+_C_AANI = r"(?:\s*-\s*|\s+)ään\w*"
+_C_END = r"(?![^\W\d_])"  # the side word ends here: "4 eivät" is no group
+# "6 Jaa-ääntä", "2 kpl Jaa-ääniä", "kaksi (2) ’JAA’ -ääntä", "3 TYHJÄÄ", "2JAA-ääntä".
+_COUNT_FIRST_RE = re.compile(
+    rf"{_C_COUNT}\s*(?:kpl\s*)?{_C_QUOTE}{_C_SIDE}{_C_QUOTE}(?:{_C_AANI})?{_C_END}", re.I
+)
+# "Jaa-ääniä 2 kpl", "JAA 1", "EI 8".
+_SIDE_FIRST_RE = re.compile(
+    rf"{_C_QUOTE}{_C_SIDE}{_C_QUOTE}(?:{_C_AANI})?\s*{_C_COUNT}(?:\s*kpl)?{_C_END}", re.I
+)
+_ROUND_START_RE = re.compile(r"\b(?:jakautu\w*|annettiin)\b", re.I)
+_C_SEP_RE = re.compile(r"\s*(?:[,;]\s*)?(?:(?:ja|sekä)\s+)?", re.I)
+_C_PAREN_RE = re.compile(r"\s*\(")
+_C_COLON_RE = re.compile(r"\s*:(?!\s*\d)\s*")
+_C_JOLLOIN_RE = re.compile(r"\bjolloin\b")
+# The names listed after the tally: "JAA: Lankinen Arttu, Piili Noora EI: Furu Pia, …".
+_LISTING_RE = re.compile(r"\b(?P<side>JAA|EI|TYHJÄÄ|TYHJÄ|Tyhjää|Tyhjä|POISSA|Poissa)\s*:\s*")
+# Where a list with no closing parenthesis ends: "jolloin", the chair's next sentence ("… Kim
+# Liljequist Puheenjohtaja totesi"), or a period before a sentence ("Kelkka. Teemu teki" — not
+# "S. Kelkka," or "P. Jäppinen", whose next word is a name).
+_C_LIST_STOP_RE = re.compile(
+    r"\bjolloin\b|\bPuheenjohtaja\b|\.\s+(?=[A-ZÅÄÖ][a-zåäö]+\s+[a-zåäö])|\.\s*$"
+)
+_C_KEY = {"j": "jaa", "e": "ei", "t": "tyhja", "p": "poissa"}
+# A first-name initial, leading ("P. Jäppinen") or trailing ("Jäppinen P", the period stripped).
+_INITIAL_FORM_RE = re.compile(r"^[A-ZÅÄÖ]\.|\s[A-ZÅÄÖ]\.?$")
+# The minutes' own statement of a tied round's result: "jolloin puheenjohtajan muutosehdotus
+# voitti", "totesi pohjaehdotuksen voittaneen".
+_STATED_WINNER_RE = re.compile(r"(?P<won>[^.]{3,200}?)\s+(?:voitti|voittaneen)\b")
+
+
+def _group_at(text: str, pos: int) -> re.Match | None:
+    """The side group ("6 Jaa-ääntä", "JAA 1") starting at `pos`, which must start a word."""
+    if pos > 0 and text[pos - 1].isalnum():
+        return None
+    return _COUNT_FIRST_RE.match(text, pos) or _SIDE_FIRST_RE.match(text, pos)
+
+
+def _next_group(text: str, start: int, end: int) -> int | None:
+    found = []
+    for rx in (_COUNT_FIRST_RE, _SIDE_FIRST_RE):
+        for m in rx.finditer(text, start, end):
+            if m.start() == 0 or not text[m.start() - 1].isalnum():
+                found.append(m.start())
+                break
+    return min(found) if found else None
+
+
+def _group_count(m: re.Match) -> int:
+    if m.group("n"):
+        return int(m.group("n"))
+    # "kaksi (2)": the digits, which the clerk wrote to remove doubt about the word.
+    return int(m.group("p")) if m.group("p") else _NUMBER_WORDS[m.group("w").lower()]
+
+
+def _list_stop(text: str, start: int, limit: int) -> int:
+    """Where an unbracketed list ends: the next group, the next listing label, a stop word or
+    sentence, or a section label ("… Virtanen Kari Päätös Sivistys- ja …")."""
+    from .parse import _SECTION_RE
+
+    ends = [limit]
+    group = _next_group(text, start, limit)
+    if group is not None:
+        ends.append(group)
+    for rx in (_LISTING_RE, _C_LIST_STOP_RE, _SECTION_RE):
+        m = rx.search(text, start, limit)
+        if m:
+            ends.append(m.start())
+    return min(ends)
+
+
+def _paren_list(text: str, open_pos: int) -> tuple[str, int]:
+    """`(content, end)` of the "(…)" list opening at `open_pos`. One nested level is part of
+    the list ("P. Jäppinen(ei koneella), …"). A list whose ")" is missing ends where the next
+    group or "jolloin" starts: "(Polkko, …, Dannbäck 4 EI- ääntä (Pekkarniemi, …)"."""
+    limit = min(len(text), open_pos + 700)
+    cut = _next_group(text, open_pos + 1, limit)
+    jolloin = _C_JOLLOIN_RE.search(text, open_pos + 1, limit)
+    if jolloin and (cut is None or jolloin.start() < cut):
+        cut = jolloin.start()
+    depth = 0
+    for i in range(open_pos, limit):
+        if cut is not None and i >= cut and depth == 1:
+            break
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_pos + 1 : i], i + 1
+    end = cut if cut is not None else _list_stop(text, open_pos + 1, limit)
+    return text[open_pos + 1 : end], end
+
+
+def _colon_list(text: str, start: int) -> tuple[str, int]:
+    end = _list_stop(text, start, min(len(text), start + 700))
+    return text[start:end], end
+
+
+def _counted_names(chunk: str) -> list[str]:
+    """Names as written, split with `_parts`. A per-voter note ("(ei koneella)") is dropped,
+    and an initial split off by a comma ("Jäppinen, P.") rejoins its surname."""
+    out: list[str] = []
+    for part in _parts(re.sub(r"\([^()]*\)", " ", chunk)):
+        part = re.sub(r"^(?:ja|sekä)\s+|\s+(?:ja|sekä)$", "", part).strip()  # "Kelkka ja, Salonen"
+        if not part:
+            continue
+        if re.fullmatch(r"[A-ZÅÄÖ]", part) and out:
+            out[-1] = f"{out[-1]} {part}"
+            continue
+        out.append(part)
+    return out
+
+
+def _read_round(text: str, pos: int) -> tuple[list[tuple], int] | None:
+    """`(groups, end)` for the counted round whose marker ends at `pos`: each group is
+    `(side, count, names or None)`. A few words may sit between the marker and the first group
+    ("seuraavasti: äänestys:"), but no number or parenthesis."""
+    first = None
+    for i in range(pos, min(len(text), pos + 41)):
+        first = _group_at(text, i)
+        if first or text[i].isdigit() or text[i] in "()":
+            break
+    if not first:
+        return None
+    groups: list[tuple] = []
+    m, end = first, first.end()
+    while m:
+        side = _C_KEY[re.sub(r"\s", "", m.group("side")).lower()[0]]
+        if any(side == g[0] for g in groups):
+            break  # a side named twice is the next round's
+        names, end = None, m.end()
+        paren = _C_PAREN_RE.match(text, m.end())
+        colon = None if paren else _C_COLON_RE.match(text, m.end())
+        if paren:
+            chunk, end = _paren_list(text, paren.end() - 1)
+            names = _counted_names(chunk)
+        elif colon:
+            chunk, end = _colon_list(text, colon.end())
+            names = _counted_names(chunk)
+        groups.append((side, _group_count(m), names))
+        m = _group_at(text, _C_SEP_RE.match(text, end).end())
+    return groups, end
+
+
+def _listing(text: str, pos: int) -> tuple[dict[str, list[str]], int]:
+    """The "JAA: … EI: …" names right after a tally that listed none, and where they end."""
+    p = re.compile(r"\s*\.?\s*").match(text, pos).end()
+    lists: dict[str, list[str]] = {}
+    end = pos
+    while (label := _LISTING_RE.match(text, p)):
+        side = _C_KEY[label.group("side").lower()[0]]
+        if side in lists:
+            break
+        chunk, end = _colon_list(text, label.end())
+        lists[side] = _counted_names(chunk)
+        p = re.compile(r"\s*").match(text, end).end()
+    return lists, end
+
+
+def _named_in_full(vote: dict) -> bool:
+    """Every name has a first name ("Tommi Saranpää", "Lankinen Arttu"): the roster reads these
+    as they are, and surname resolution would only fail on them."""
+    names = [n for k in ("jaa", "ei", "tyhja") for n in vote[k]]
+    return bool(names) and all(
+        len(n.split()) >= 2 and not _INITIAL_FORM_RE.search(n) for n in names
+    )
+
+
+def parse_counted(own: str) -> tuple[list[dict], list[dict | None]]:
+    """`(votes, directions)` for every counted round in `own` that names its voters.
+
+    A tally that names nobody is not a roll call. Most are the chair restating the round just
+    read ("koska äänestyksessä annettiin 5 JAA-ääntä ja 5 EI-ääntä, puheenjohtajan ääni
+    ratkaisee"); they yield no vote but still bound the next round's text. `totals` holds each
+    side's stated count, 0 for a side the minutes leave out, so `crawl`'s integrity guard flags
+    a list that does not match its count. A round named by surname is `named_by: "surname"`
+    and resolved by `resolve_surnames`; one that gives every first name is left to the roster.
+    """
+    rounds = []
+    floor = 0
+    for marker in _ROUND_START_RE.finditer(own):
+        if marker.start() < floor:
+            continue
+        read = _read_round(own, marker.end())
+        if not read:
+            continue
+        groups, end = read
+        lists = {side: names for side, _, names in groups if names is not None}
+        if not lists:
+            lists, end = _listing(own, end)
+        rounds.append((marker.start(), floor, end, groups, lists))
+        floor = end
+
+    named = [r for r in rounds if any(r[4].get(k) for k in ("jaa", "ei", "tyhja"))]
+    votes: list[dict] = []
+    directions: list[dict | None] = []
+    for index, (start, floor, end, groups, lists) in enumerate(named):
+        vote: dict = {k: lists.get(k, []) for k in ("jaa", "ei", "tyhja")}
+        if not _named_in_full(vote):
+            vote["named_by"] = "surname"
+        totals = {"jaa": 0, "ei": 0, "tyhja": 0}
+        for side, count, _ in groups:
+            if side in totals:
+                totals[side] = count
+        vote["totals"] = totals
+        # The restatement after a round is where the minutes say who won, so the winner is
+        # read up to the next round that names voters, not the next tally.
+        nxt = named[index + 1][0] if index + 1 < len(named) else len(own)
+        votes.append(vote)
+        directions.append(_counted_direction(own, floor, start, end, nxt, totals))
+    return votes, directions
+
+
+def _counted_direction(
+    own: str, floor: int, start: int, end: int, nxt: int, totals: dict
+) -> dict | None:
+    """The round's direction from the one `parse._ORDER_RE` sentence between the previous round
+    and this one, as in `cloudncvotes`. None, or two, leaves it null: an order is never borrowed
+    from a neighbouring round. `start`/`end` bound the round, `nxt` is the next named round."""
+    from .parse import _ORDER_RE, _RATIONALE_RE, _labels_match, _side_kind
+
+    orders = list(_ORDER_RE.finditer(own, floor, start))
+    if len(orders) != 1:
+        return None
+    order = orders[0]
+    jaa_label = re.sub(r"\s+", " ", order.group("a")).strip(" ,:.")
+    ei_label = re.sub(r"\s+", " ", order.group("b")).strip(" ,:.")
+    jaa_kind, ei_kind = _side_kind(jaa_label), _side_kind(ei_label)
+    procedural = bool({"jatkokasittely", "evastys"} & {jaa_kind, ei_kind})
+    rationale = None
+    deliberation = _deliberation_start(own, order.start()) if procedural else None
+    if deliberation is not None:
+        # The reason stated in this round's own deliberation, never in selostus or päätösehdotus.
+        r = _RATIONALE_RE.search(own, max(deliberation, floor), order.start())
+        rationale = re.sub(r"\s+", " ", r.group(0)).strip() if r else None
+    if not procedural:
+        kind = "substantive"
+    else:
+        kind = "procedural_substantive" if rationale else "procedural_plain"
+
+    sentence = _sentence_start(own, start, order.end())
+    order_text = re.sub(r"\s+", " ", order.group(0)).strip()
+    round_text = re.sub(r"\s+", " ", own[sentence:end]).strip()
+    direction = {
+        "jaa_label": jaa_label,
+        "ei_label": ei_label,
+        "jaa_kind": jaa_kind,
+        "ei_kind": ei_kind,
+        "kind": kind,
+        "rationale": rationale,
+        "winner": None,
+        "source": "parsed",
+        "evidence": f"{order_text} — {round_text}",
+    }
+    if totals["jaa"] != totals["ei"]:
+        direction["winner"] = "jaa" if totals["jaa"] > totals["ei"] else "ei"
+    elif totals["jaa"]:
+        # A tie is decided by the chair's vote (kuntalaki 103 §). Where the minutes name the
+        # winning side and it matches one label only, that is the winner; otherwise
+        # `casting_vote` reads the chair's side once the names are resolved.
+        stated = _stated_winner(own, end, min(nxt, end + 400))
+        side = None
+        if stated:
+            in_jaa, in_ei = _labels_match(stated, jaa_label), _labels_match(stated, ei_label)
+            if in_jaa != in_ei:
+                side = "jaa" if in_jaa else "ei"
+        direction["winner"] = side
+        direction["winner_by"] = "minutes" if side else "casting_vote"
+    return direction
+
+
+def _deliberation_start(own: str, pos: int) -> int | None:
+    """End of the Käsittely label when the text just before `pos` is the deliberation."""
+    from .parse import SECTION_LABELS, _SECTION_RE
+
+    last = None
+    for m in _SECTION_RE.finditer(own, 0, pos):
+        last = m
+    return last.end() if last and SECTION_LABELS[last.group(1)] == "kasittely" else None
+
+
+def _sentence_start(own: str, pos: int, lo: int) -> int:
+    """Start of the sentence holding `pos`, not before `lo`: the evidence quotes the round
+    from "Puheenjohtaja päätti äänestyksen ja totesi, että äänet jakautuivat …"."""
+    stops = list(re.finditer(r"[.!?]\s+", own[lo:pos]))
+    return lo + stops[-1].end() if stops else lo
+
+
+def _stated_winner(own: str, start: int, stop: int) -> str | None:
+    m = _STATED_WINNER_RE.search(own, start, stop)
+    if not m:
+        return None
+    # The clause naming the winner: "…, puheenjohtajan ääni ratkaisee ja muutosehdotus (1)".
+    clause = re.split(r"[,;:]|\b(?:jolloin|joten|ratkaisee|totesi)\b", m.group("won"))[-1]
+    return clause.strip(" .") or None
+
+
+def casting_vote(vote: dict, participants: list[tuple[str, str]] | None) -> None:
+    """Settle a tied counted round whose minutes do not name the winner: the side the chair
+    (`puheenjohtaja` in the meeting's Osallistujat) voted on wins, in place. Where the chair is
+    not named exactly once, or not found on one side, the winner stays null."""
+    direction = vote.get("direction") or {}
+    if direction.get("winner_by") != "casting_vote" or direction.get("winner"):
+        return
+    chairs = [
+        name for name, role in participants or []
+        if any(r.strip().lower() == "puheenjohtaja" for r in role.split(","))
+    ]
+    sides = []
+    if len(chairs) == 1:
+        # Order-free: a resolved surname reads "Åström Kim", a full-name round "Kim Åström".
+        chair = sorted(normalize(chairs[0]).split())
+        sides = [
+            side for side in ("jaa", "ei")
+            if any(sorted(normalize(name).split()) == chair for name in vote.get(side) or [])
+        ]
+    if len(sides) == 1:
+        direction["winner"] = sides[0]
+    else:
+        direction.pop("winner_by", None)
 
 
 # --- surname resolution ------------------------------------------------------------------

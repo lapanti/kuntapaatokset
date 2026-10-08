@@ -349,6 +349,11 @@ def apply_item(
             direction = directions[ti] if ti < len(directions) else None
         if direction:
             vote["direction"] = direction
+            if direction.get("winner_by") == "casting_vote" and not direction.get("winner"):
+                # A tied counted round whose minutes do not name the winner: the chair's side,
+                # read from the names resolved above.
+                ctx = (participants() if participants else None) or {}
+                prosevotes.casting_vote(vote, ctx.get("meeting"))
         else:
             vote.pop("direction", None)
         # Integrity guard. The named lists are authoritative (analysis counts names, not

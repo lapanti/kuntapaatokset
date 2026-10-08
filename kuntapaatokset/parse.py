@@ -925,6 +925,13 @@ def parse_item(page: str) -> dict:
         # list keeps its own directions aligned.
         prose_votes, prose_directions = prosevotes.parse(own, sections.get("kasittely"))
         votes, directions = prose_votes + votes, prose_directions + directions
+    if not votes:
+        # Kirkkonummi's committees: "äänet jakautuivat seuraavasti: 6 Jaa-ääntä (Lavanti, …)".
+        # Read only where no layout above found a round, so a council item that quotes a
+        # committee's round (20221238-5) keeps its own roll calls and gains none. Appended,
+        # like every list here, so each round keeps the index of its direction.
+        counted_votes, counted_directions = prosevotes.parse_counted(own)
+        votes, directions = votes + counted_votes, directions + counted_directions
     return {
         "title": _title(repaired),
         # The body's own decision. Previously reconstructed by splitting on the last standalone
