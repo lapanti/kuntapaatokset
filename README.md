@@ -200,6 +200,35 @@ outside this repo, which never reads vaalikone data.
   id from `persons.json`. Rows keep `pole_status` draft or reviewed, plus each party group's
   majority pole.
 
+### One person's record
+
+```
+python -m kuntapaatokset person -m kirkkonummi --name "Lavanti Lauri" --json
+python -m kuntapaatokset person -m kirkkonummi --result-id kunta-2025:257:133 kunta-2021:257:32
+```
+
+`person` turns the record around: everything the minutes say one voter did, as sourced rows
+with a permalink each. Identity is the candidacy id: `--name` finds the `persons.json` rows
+under that spelling, takes their `candidates[].id`, and then every row sharing an id, so one
+person written "Lavanti Lauri" in one roll call and "Lauri Lavanti" in another, across two
+terms, is one record. `--result-id` restricts the record to the terms those ids cover; a
+namesake's rounds in another term are listed in `dq.rounds_outside_identity_terms`, not
+counted.
+
+| section | what it is | what it is not |
+|---|---|---|
+| `roles`, `presence` | body and role per attended meeting, from the cached pages' Osallistujat tables (Kirkkonummi: from August 2022); a `varajäsen` row is a substitution | an attendance rate — the table lists nobody absent |
+| `participated` | every item of an attended meeting, `decided_by: consensus` or `vote` | what the person argued |
+| `votes` | the raw `his_side`, the round's `direction`, own-group and all-group tallies, `with_group`, `with_winner`, `solo`, `pole` (from `placed-votes.json`, else null), `suspect` | a position: read `direction` first, as everywhere in this repo |
+| `proposals` | each proposal with `outcome`: `adopted_unanimously` / `lapsed` from the handling text, `won_vote` / `lost_vote` from the round whose order sentence names the proposal, else `unknown` | a guess: no readable statement stays `unknown` |
+| `initiatives` | one entry per reference with every filing and response row, `named_as` proposer or signatory | |
+| `dissents`, `mentions` | eriävä mielipide rows naming the person; every section naming the surname in any inflection, with `form: full` or `surname` | |
+| `summary` | `with_group_rate`, `with_winner_rate`, `solo_dissents` over non-suspect, non-TYHJÄ rounds, with percentiles among same-term voters of ≥ 5 rounds | |
+| `dq` | uncached pages, the first attendance date, suspect or directionless rounds, unresolved surnames, roll calls in an Esityslista or pre-term meeting of the person's bodies | |
+
+Offline and read-only: a meeting page missing from `.cache/` counts as `pages_uncached` and is
+never fetched.
+
 ## Querying what parties drive
 
 ```bash
