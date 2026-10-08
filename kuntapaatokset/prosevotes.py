@@ -258,10 +258,15 @@ def _index(pool: list[str]) -> tuple[dict[str, set[str]], dict[str, str]]:
 
 def _resolve_part(part: str, by_surname, by_full) -> list[str] | None:
     """Full names for one written part, or None if it does not resolve uniquely."""
+    # "V. Laakso", or trailing: "Jäppinen P." ("Jäppinen P" once `_parts` strips the period).
     initial = re.match(r"^([A-ZÅÄÖ])\.\s*(\S.*)$", part)
-    if initial:
-        # "V. Laakso": the surname's participants whose first name has that initial.
-        letter, surname = initial.group(1).lower(), normalize(initial.group(2))
+    trailing = None if initial else re.match(r"^(\S.*?)\s+([A-ZÅÄÖ])\.?$", part)
+    if initial or trailing:
+        # The surname's participants whose first name has that initial.
+        if initial:
+            letter, surname = initial.group(1).lower(), normalize(initial.group(2))
+        else:
+            letter, surname = trailing.group(2).lower(), normalize(trailing.group(1))
         hits = {
             full for full in by_surname.get(surname, set())
             if normalize(full)[len(surname):].strip().startswith(letter)
