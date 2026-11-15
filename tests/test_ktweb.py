@@ -324,6 +324,27 @@ Osallistujat
         self.assertEqual(vote["ei"], ["Ahava Marja", "Lahti Timo", "Lundström Kenneth"])
         self.assertEqual(vote["unresolved"], [])
 
+    def test_spaced_hyphen_and_unhyphenated_counts(self):
+        # Kasvatuksen ja oppimisen lautakunta 24.1.2022 § 4: four rounds, two written "ei -ääntä".
+        votes = ktweb.parse_inline_votes(
+            "Äänestys 1: Äänestyksessä annettiin 8 jaa-ääntä ja 7 ei -ääntä. "
+            "Äänestys 2: Äänestyksessä annettiin 8 jaa-ääntä ja 7 ei-ääntä. "
+            "Äänestys 3: Äänestyksessä annettiin 10 jaa ääntä ja 5 eiääntä."
+        )
+        self.assertEqual(
+            [(v["totals"]["jaa"], v["totals"]["ei"]) for v in votes], [(8, 7), (8, 7), (10, 5)]
+        )
+
+    def test_unclosed_voter_list_ends_at_the_sentence(self):
+        # Kaupunkiympäristölautakunta 17.1.2023 § 2: the EI list has no closing parenthesis.
+        (vote,) = ktweb.parse_inline_votes(
+            "Äänestyksessä annettiin 3 jaa-ääntä (Ahokas, Eklund, Aura) ja 2 ei-ääntä "
+            "(Hartikainen, Karhu. Puheenjohtaja totesi palautusesityksen tulleen hylätyksi "
+            "(ks. liite 2)."
+        )
+        self.assertEqual(vote["jaa"], ["Ahokas", "Eklund", "Aura"])
+        self.assertEqual(vote["ei"], ["Hartikainen", "Karhu"])
+
     def test_count_only_tally_is_not_a_surname_vote(self):
         (vote,) = ktweb.parse_inline_votes("annettiin 53 jaa-ääntä, 12 ei-ääntä ja yksi tyhjä-ääni")
         self.assertNotIn("named_by", vote)

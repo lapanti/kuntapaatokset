@@ -306,10 +306,14 @@ _NUMBER_WORDS = {
     "kuusi": 6, "seitsemän": 7, "kahdeksan": 8, "yhdeksän": 9, "kymmenen": 10,
 }
 _COUNT = r"(\d+|yksi|kaksi|kolme|neljä|viisi|kuusi|seitsemän|kahdeksan|yhdeksän|kymmenen)"
+# "jaa-ääntä", "jaa ääntä", "ei -ääntä", "eiääntä": the clerks space and hyphenate freely. A
+# voter list normally closes with ")"; one the clerk left open ("(Hartikainen, Karhu. Puheen-
+# johtaja totesi …") ends at the sentence's full stop instead of the next parenthesis.
+_VOTERS = r"(?:\s*\(([^)]*?)(?:\)|\.(?=\s+[A-ZÅÄÖ])))?"
 _INLINE_VOTE_RE = re.compile(
-    rf"annettiin\s+{_COUNT}\s+jaa-?\s*ään\w*(?:\s*\(([^)]*)\))?"
-    rf"(?:\s*,\s*|\s+ja\s+){_COUNT}\s+ei-?\s*ään\w*(?:\s*\(([^)]*)\))?"
-    rf"(?:(?:\s*,\s*|\s+ja\s+){_COUNT}\s+tyhj\w*(?:-?\s*ään\w*)?(?:\s*\(([^)]*)\))?)?",
+    rf"annettiin\s+{_COUNT}\s+jaa\s*-?\s*ään\w*{_VOTERS}"
+    rf"(?:\s*,\s*|\s+ja\s+){_COUNT}\s+ei\s*-?\s*ään\w*{_VOTERS}"
+    rf"(?:(?:\s*,\s*|\s+ja\s+){_COUNT}\s+tyhj\w*(?:\s*-?\s*ään\w*)?{_VOTERS})?",
     re.I,
 )
 
