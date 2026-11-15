@@ -614,7 +614,17 @@ def crawl_meeting(
     )
     for item in meeting["items"]:
         item_url = engine.item_url(muni, item)
-        sources = engine.item_sources(muni, item, fetcher.get, fetcher.get_bytes)
+        try:
+            sources = engine.item_sources(muni, item, fetcher.get, fetcher.get_bytes)
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+            # The agenda lists an item the portal does not publish (a non-public decision:
+            # CloudNC redirects it to a page that 404s). Recorded, not guessed around, and the
+            # rest of the meeting is still crawled.
+            print(f"  WARNING {item['id']}: item page 404, not published: {exc.response.url}", file=sys.stderr)
+            item.update({"url": item_url, "votes": [], "unavailable": "HTTP 404"})
+            continue
         apply_item(
             item,
             engine.parse_item(muni, sources, meeting),
@@ -736,6 +746,8 @@ def reparse(
             engine, muni, meeting, cached_text, path.parent.name, term_memo, cached_cover
         )
         for item in meeting.get("items", []):
+            if item.get("unavailable"):
+                continue  # the portal does not publish it; there is no page to reparse
             item_url = engine.item_url(muni, item)
             sources = engine.item_sources(muni, item, cached_text, cached_bytes)
             if sources is None:
