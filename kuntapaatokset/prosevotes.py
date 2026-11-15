@@ -581,7 +581,10 @@ def casting_vote(vote: dict, participants: list[tuple[str, str]] | None) -> None
 # Roles that cast a vote: chair, vice-chairs, members and deputies of a council or board.
 # "vanhusneuvoston puheenjohtaja" and officials are not in the pool, so an official who shares
 # a councillor's surname cannot make that surname ambiguous or resolve to the wrong person.
-_VOTING_ROLE_RE = re.compile(r"^(?:\d+\.\s*)?(?:vara)?(?:puheenjohtaja|valtuutet+u|jäsen)$", re.I)
+# Vantaa numbers vice-chairs in Roman: "I varapuheenjohtaja".
+_VOTING_ROLE_RE = re.compile(
+    r"^(?:\d+\.\s*|I{1,3}\s+)?(?:vara)?(?:puheenjohtaja|valtuutet+u|jäsen)$", re.I
+)
 
 
 def voting_pool(participants: list[tuple[str, str]]) -> list[str]:

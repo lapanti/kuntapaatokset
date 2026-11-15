@@ -332,11 +332,13 @@ def _names(chunk: str | None) -> list[str]:
 def parse_inline_votes(text: str) -> list[dict]:
     """Roll calls minuted in the text: counts always, voters (by surname) when the clerk
     listed them. A vote without voters is a tally, not a roll call; `crawl` replaces it with
-    the Äänestysraportti's names where one is attached."""
+    the Äänestysraportti's names where one is attached. A vote that names its voters is
+    `named_by: "surname"`, so `crawl` resolves the surnames against the meeting's kansilehti
+    (`parse_participants`) where one exists."""
     votes = []
     for m in _INLINE_VOTE_RE.finditer(text):
         jaa_n, jaa_names, ei_n, ei_names, tyhja_n, tyhja_names = m.groups()
-        votes.append({
+        vote = {
             "jaa": _names(jaa_names),
             "ei": _names(ei_names),
             "tyhja": _names(tyhja_names),
@@ -345,7 +347,10 @@ def parse_inline_votes(text: str) -> list[dict]:
                 "ei": _count(ei_n),
                 "tyhja": _count(tyhja_n) if tyhja_n else 0,
             },
-        })
+        }
+        if vote["jaa"] or vote["ei"] or vote["tyhja"]:
+            vote["named_by"] = "surname"
+        votes.append(vote)
     return votes
 
 
@@ -418,6 +423,124 @@ def parse_item(text: str, meeting: dict, attachments: list[dict] | None) -> dict
     }
 
 
+# --- participants (Pöytäkirjan kansilehti) ----------------------------------------------
+#
+# From 2026 the minutes open with a "Pöytäkirjan kansilehti" agenda row: a PDF whose
+# Osallistujat table lists every member and deputy, each followed by a presence mark ("x",
+# "x (klo 16.40–20.19, §:t 3–17)" or "-"). The table is laid out in columns — "Jäsenet" and
+# "Varajäsenet" side by side, the valtuusto's members in two "Jäsenet" columns — under header
+# lines that also name the non-voting rows ("Kaupunginhallituksen edustaja", "Nuorisovaltuuston
+# edustaja", "Muut osallistujat"). Earlier meetings have no kansilehti; their table is only in
+# the "Kooste" PDF, which bundles every attachment (tens to hundreds of MB) and is not read.
+
+_COVER_ROW_RE = re.compile(
+    r'fileshow\?doctype=3&(?:amp;)?docid=(\d+)[^"]*"[^>]*>\s*Pöytäkirjan kansilehti\s*<', re.I
+)
+_PARTICIPANTS_START_RE = re.compile(r"^\s*Osallistujat\b")
+_PARTICIPANTS_END_RE = re.compile(
+    r"^\s*(?:Kokouksen laillisuus|Allekirjoitukset|Käsitellyt asiat|Pöytäkirjan tarkastus)\b"
+)
+_PAGE_HEADER_RE = re.compile(r"^\s*Nro\s+\d+\s*/\s*\d{4}\s*$")
+_CELL_RE = re.compile(r"\S+(?: \S+)*")  # cells are separated by two or more spaces
+# "Kähärä Sirkka-Liisa, puheenjohtaja", "el Issaoui Naima", "Tuomainen Anni Juulia", with a
+# presence mark run into the cell by a single space when the name is long.
+_UPPER = "A-ZÅÄÖÜÉ"
+_PERSON_RE = re.compile(
+    rf"^(?P<name>(?:(?:af|av|von|van|de|da|di|el|al)\s+)*[{_UPPER}][^\s,]*(?:\s+[{_UPPER}][^\s,]*)+)"
+    r"(?:\s*,\s*(?P<role>.*?))?(?:\s+(?P<mark>[xX-]))?\s*$"
+)
+_PRESENT_RE = re.compile(r"^x(?:\s|\(|$)", re.I)
+_PRESENCE_HEADERS = {"läsnä", "paikalla"}
+_COLUMN_ROLES = {
+    "jäsenet": "jäsen",
+    "varajäsenet": "varajäsen",
+    "valtuutetut": "valtuutettu",
+    "varavaltuutetut": "varavaltuutettu",
+    "muut osallistujat": "muu osallistuja",
+}
+# Columns whose rows are this body's own members or deputies, so a written role ("puheenjohtaja")
+# is their role here. Any other column ("Lisäjäsen", "Kaupunginvaltuuston puheenjohtajisto")
+# qualifies the written role, which keeps those rows out of `prosevotes.voting_pool`.
+_MEMBER_ROLES = {"jäsen", "varajäsen", "valtuutettu", "varavaltuutettu"}
+
+
+def cover_docid(agenda_page: str) -> str | None:
+    """The kansilehti's docid on a meeting's agenda page, or None when it has none."""
+    m = _COVER_ROW_RE.search(agenda_page)
+    return m.group(1) if m else None
+
+
+def _column_role(header: str) -> str:
+    h = re.sub(r"\s+", " ", header).strip().lower()
+    return _COLUMN_ROLES.get(h, re.sub(r"jäsenet$", "jäsen", h))
+
+
+def parse_participants(text: str) -> list[tuple[str, str]]:
+    """`(name, role)` for everyone the kansilehti marks present, names "Sukunimi Etunimi".
+
+    The role is the one written after the name ("puheenjohtaja", "I varapuheenjohtaja",
+    "apulaiskaupunginjohtaja"), else the column's header in the singular ("jäsen",
+    "varajäsen", "kaupunginhallituksen edustaja"). A row marked "-", or a deputy with no mark,
+    did not attend and is left out, as the Dynasty Osallistujat table leaves them out.
+    Continuation lines of a presence note ("20.19, §:t 3–17)") are skipped. The valtuusto's
+    deputies and some officials are written "Etunimi Sukunimi"; the order is kept as printed.
+    """
+    rows: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    columns: list[tuple[int, str]] = []
+    inside = False
+    for line in text.splitlines():
+        if not inside:
+            inside = bool(_PARTICIPANTS_START_RE.match(line))
+            if not inside:
+                continue
+        if _PARTICIPANTS_END_RE.match(line):
+            break
+        if _PAGE_HEADER_RE.match(line) or not line.strip():
+            continue
+        cells = [(m.start(), m.group(0)) for m in _CELL_RE.finditer(line)]
+        people = [(i, _PERSON_RE.match(c)) for i, (_, c) in enumerate(cells)]
+        if not any(p for _, p in people):
+            # A header line names the columns that follow; anything else is a continuation.
+            if cells and cells[0][1][0].isupper():
+                found = [
+                    (start, _column_role(c)) for start, c in cells
+                    if c.lower() not in _PRESENCE_HEADERS and c.lower() != "osallistujat"
+                ]
+                # "Nuorisovaltuuston edustaja | Varajäsenet": a deputy of a non-voting row is
+                # not a deputy member, so the voting pool must not read them as one.
+                if found and found[0][1] not in _MEMBER_ROLES:
+                    found = [
+                        (s, f"{found[0][1]} (varajäsen)" if r == "varajäsen" else r)
+                        for s, r in found
+                    ]
+                columns = found or columns
+            continue
+        for i, person in people:
+            if not person:
+                continue
+            start = cells[i][0]
+            mark = person.group("mark")
+            if mark is None and i + 1 < len(cells) and not people[i + 1][1]:
+                mark = cells[i + 1][1]
+            if not mark or not _PRESENT_RE.match(mark):
+                continue
+            column = [role for col, role in columns if col <= start + 4]
+            column_role = column[-1] if column else ""
+            role = (person.group("role") or "").strip(" ,")
+            if not role:
+                role = column_role
+            elif column_role and column_role not in _MEMBER_ROLES:
+                # "Kaupunginvaltuuston puheenjohtajisto: Rokkanen Sakari, puheenjohtaja" chairs
+                # another body; here they are a guest, not this body's chair.
+                role = f"{role} ({column_role})"
+            name = re.sub(r"\s+", " ", person.group("name"))
+            if name not in seen:
+                seen.add(name)
+                rows.append((name, role))
+    return rows
+
+
 # --- engine ------------------------------------------------------------------------------
 
 
@@ -443,9 +566,28 @@ class Engine:
 
     def meeting(self, muni: Municipality, fetcher, meeting_id: str) -> dict:
         url = script_url(muni, "pk_asil_tweb.htm", bid=meeting_id)
-        meeting = parse_meeting(muni, fetcher.get(url))
+        page = fetcher.get(url)
+        meeting = parse_meeting(muni, page)
         meeting["url"] = url
+        # Fetched now so `participants`, which reads the cache only, finds it.
+        cover = cover_docid(page)
+        if cover:
+            fetcher.get_bytes(file_url(muni, cover))
         return meeting
+
+    def participants(
+        self, muni: Municipality, meeting: dict, read_text, read_bytes=None
+    ) -> list[tuple[str, str]] | None:
+        """The kansilehti's present rows; `[]` for a meeting without a kansilehti (before
+        2026), None when the agenda page or the kansilehti is not in the cache."""
+        page = read_text(meeting.get("url") or script_url(muni, "pk_asil_tweb.htm", bid=meeting["id"]))
+        if page is None:
+            return None
+        cover = cover_docid(html.unescape(page))
+        if cover is None:
+            return []
+        data = read_bytes(file_url(muni, cover)) if read_bytes else None
+        return None if data is None else parse_participants(item_text(data))
 
     def item_url(self, muni: Municipality, item: dict) -> str:
         return file_url(muni, item["id"])

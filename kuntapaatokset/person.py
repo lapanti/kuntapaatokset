@@ -221,6 +221,13 @@ def _cached_reader(cache_dir: str | Path):
     return read
 
 
+def _cached_bytes_reader(cache_dir: str | Path):
+    def read(url: str) -> bytes | None:
+        path = cache_path(cache_dir, url).with_suffix(".bin")
+        return path.read_bytes() if path.exists() else None
+    return read
+
+
 def _attendance(muni: Municipality, meetings, keys: set[str], cache_dir) -> tuple[dict[str, str], dict]:
     """`({meeting id: role}, stats)` from the cached Osallistujat tables. Read-only: a page
     that is not cached counts as `pages_uncached`, it is never fetched."""
@@ -231,11 +238,12 @@ def _attendance(muni: Municipality, meetings, keys: set[str], cache_dir) -> tupl
     if not stats["available"]:
         return present, stats
     read = _cached_reader(cache_dir)
+    read_bytes = _cached_bytes_reader(cache_dir)  # KTweb's kansilehti is a PDF
     for _body_dir, meeting in meetings:
         if meeting.get("doctype") != "Pöytäkirja":
             continue
         stats["meetings_checked"] += 1
-        rows = engine.participants(muni, meeting, read)
+        rows = engine.participants(muni, meeting, read, read_bytes)
         if rows is None:
             stats["pages_uncached"] += 1
             continue

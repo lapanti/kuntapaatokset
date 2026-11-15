@@ -3,7 +3,7 @@ output of a paatokset.vantaa.fi item document."""
 
 import unittest
 
-from kuntapaatokset import ktweb
+from kuntapaatokset import ktweb, prosevotes
 from kuntapaatokset.config import Municipality
 
 MUNI = Municipality(slug="vantaa", engine="ktweb", host="paatokset.vantaa.fi")
@@ -153,6 +153,180 @@ class MeetingPageTest(unittest.TestCase):
         self.assertEqual(ktweb._dedupe_body("Kaupunginvaltuusto Kaupunginvaltuusto TS"), "Kaupunginvaltuusto")
         self.assertEqual(ktweb._dedupe_body("Svenska kommittén Svenska kommittén"), "Svenska kommittén")
         self.assertEqual(ktweb._dedupe_body("Kaupunginhallitus Iltakoulu"), "Kaupunginhallitus Iltakoulu")
+
+    def test_cover_docid(self):
+        self.assertEqual(ktweb.cover_docid(self.PAGE), "1")
+        self.assertIsNone(ktweb.cover_docid(self.PAGE.replace("Pöytäkirjan kansilehti", "Kooste")))
+
+
+# `pdftotext -layout` of a lautakunta kansilehti (Kaupunkiympäristölautakunta 6.10.2026),
+# shortened: presence notes that wrap, an absent member, deputies present in the right
+# column, the non-voting rows, a page break inside "Muut osallistujat", then the signatures.
+LAUTAKUNTA_COVER = """\
+                                                                                Nro 9/2026
+
+  Kaupunkiympäristölautakunnan kokous
+  Aika           6.10.2026 klo 16.30–20.19
+  Paikka         Lauri Korpisen katu 9, kokoushuone Joki, Tikkurila
+
+  Osallistujat                             Paikalla
+
+Jäsenet                                                       Varajäsenet
+Kähärä Sirkka-Liisa, puheenjohtaja                 x          Laaksonen Saija
+Lahti Timo, varapuheenjohtaja                      x          Alanne Irina
+Ahava Marja                                 x (klo 16.40–     Lepistö Matti
+                                          20.19, §:t 3–17)
+Ahokas Siri                               x (etäyhteys, klo   Lundström Kenneth               x (klo 18.26–
+                                         16.30–18.26, §:t 1                                  20.19, §:t 9–17)
+                                                  –9)
+Jääskeläinen Jari                                  -          Suursalmi-Seppälä Riikka              x
+
+Kaupunginhallituksen edustaja                                 Kaupunginhallituksen varaedustaja
+Kivimäki Otso                                     x           Nummela Nina
+Kaupunginhallituksen puheenjohtaja
+Kaukola Ulla                                      x
+Nuorisovaltuuston edustaja                                    Nuorisovaltuuston varaedustaja
+Pyrrö Annika                                      -           Lehtovirta Elmeri                     x
+
+Muut osallistujat
+Anttila Tero, apulaiskaupunginjohtaja                     x (klo 16.51–20.19, §:t 3–17)
+Perttula Sampo, kaupunkisuunnittelujohtaja, vs.                         x
+apulaiskaupunginjohtaja (§:t 1–2)
+
+                                                                                Nro 9/2026
+
+Kotiranta Laura, hallintoasiantuntija, pöytäkirjanpitäjä                x
+
+  Kokouksen laillisuus ja päätösvaltaisuus
+
+  Todettiin.
+
+  Allekirjoitukset
+
+  Puheenjohtaja              Sirkka-Liisa Kähärä
+"""
+
+# The hallitus' layout: Roman-numbered vice-chairs, "Läsnä" per column, and a "Varajäsenet"
+# column beside the youth council's row.
+HALLITUS_COVER = """\
+  Osallistujat
+
+Jäsenet                                  Läsnä            Varajäsenet                  Läsnä
+Kaukola Ulla, puheenjohtaja              x                Laakso Päivi
+Kasonen Mika, I varapuheenjohtaja        x                Forsblom-Prittinen Frida
+Tuomainen Anni Juulia                    x                Valtanen Hanna
+
+Nuorisovaltuuston edustaja                                Varajäsenet
+Pannu Pravjot                            x                Lehtovirta Elmeri            x
+
+Muut osallistujat                                                                      Läsnä
+Rokkanen Sakari, valtuuston puheenjohtaja                                              x (klo 14.27–15.55)
+"""
+
+# The valtuusto's layout: members in two "Jäsenet" columns, a lower-case surname particle,
+# then a "Varajäsenet" list of its own.
+VALTUUSTO_COVER = """\
+  Osallistujat
+
+Jäsenet                                Läsnä                Jäsenet                                Läsnä
+Tamminen Ida, I varapuheenjohtaja        x (pj klo 22.10-   Lehmuskallio Paula                             x
+                                         23.18 § 10-27)
+Ahava Marja                                      -          Nguyen Chau                                     x
+el Issaoui Naima                                x           Sainio Jari                                     x
+Varajäsenet                                                     Läsnä
+Heidi Blomberg                                                     x (klo 19.05-23.18 § 5-27)
+"""
+
+
+class ParticipantsTest(unittest.TestCase):
+    def test_lautakunta_present_rows_and_roles(self):
+        rows = ktweb.parse_participants(LAUTAKUNTA_COVER)
+        self.assertEqual(rows[:6], [
+            ("Kähärä Sirkka-Liisa", "puheenjohtaja"),
+            ("Lahti Timo", "varapuheenjohtaja"),
+            ("Ahava Marja", "jäsen"),
+            ("Ahokas Siri", "jäsen"),
+            ("Lundström Kenneth", "varajäsen"),
+            ("Suursalmi-Seppälä Riikka", "varajäsen"),
+        ])
+        names = [n for n, _ in rows]
+        # Absent ("-") and unmarked deputies did not attend.
+        for absent in ("Jääskeläinen Jari", "Laaksonen Saija", "Pyrrö Annika", "Nummela Nina"):
+            self.assertNotIn(absent, names)
+        self.assertIn(("Kivimäki Otso", "kaupunginhallituksen edustaja"), rows)
+        self.assertIn(("Kaukola Ulla", "kaupunginhallituksen puheenjohtaja"), rows)
+        self.assertIn(("Lehtovirta Elmeri", "nuorisovaltuuston varaedustaja"), rows)
+        self.assertIn(("Perttula Sampo", "kaupunkisuunnittelujohtaja, vs. (muu osallistuja)"), rows)
+        # Past a page break, and nothing from the signatures.
+        self.assertEqual(
+            rows[-1], ("Kotiranta Laura", "hallintoasiantuntija, pöytäkirjanpitäjä (muu osallistuja)")
+        )
+
+    def test_guest_chairs_are_not_this_bodys_chairs(self):
+        # Konsernijaosto: upper-case marks, a "Lisäjäsen" row, and the valtuusto's chairs as guests.
+        rows = ktweb.parse_participants("""\
+Osallistujat
+  Jäsenet                                                             Varajäsenet
+  Kasonen Mika, puheenjohtaja                              X          Forsblom-Pirttinen Frida
+                                                   (§:t 1-7 & 9-16,
+  Eriksson Soile, 1. varapuheenjohtaja                     X          Koskelin Kia
+
+  Lisäjäsen
+  Vanhanen Tuomas                                          X          Jääskeläinen Pietari
+
+  Kaupunginvaltuuston puheenjohtajisto
+  Rokkanen Sakari, puheenjohtaja                          X
+""")
+        self.assertEqual(rows, [
+            ("Kasonen Mika", "puheenjohtaja"),
+            ("Eriksson Soile", "1. varapuheenjohtaja"),
+            ("Vanhanen Tuomas", "lisäjäsen"),
+            ("Rokkanen Sakari", "puheenjohtaja (kaupunginvaltuuston puheenjohtajisto)"),
+        ])
+        self.assertEqual(prosevotes.voting_pool(rows), ["Kasonen Mika", "Eriksson Soile"])
+
+    def test_voting_pool_is_members_and_deputies_only(self):
+        pool = prosevotes.voting_pool(ktweb.parse_participants(LAUTAKUNTA_COVER))
+        self.assertEqual(pool, [
+            "Kähärä Sirkka-Liisa", "Lahti Timo", "Ahava Marja", "Ahokas Siri",
+            "Lundström Kenneth", "Suursalmi-Seppälä Riikka",
+        ])
+
+    def test_hallitus_roman_vice_chair_and_youth_deputy(self):
+        rows = ktweb.parse_participants(HALLITUS_COVER)
+        self.assertIn(("Kasonen Mika", "I varapuheenjohtaja"), rows)
+        self.assertIn(("Lehtovirta Elmeri", "nuorisovaltuuston edustaja (varajäsen)"), rows)
+        pool = prosevotes.voting_pool(rows)
+        self.assertEqual(pool, ["Kaukola Ulla", "Kasonen Mika", "Tuomainen Anni Juulia"])
+
+    def test_valtuusto_two_member_columns(self):
+        rows = ktweb.parse_participants(VALTUUSTO_COVER)
+        self.assertEqual(rows, [
+            ("Tamminen Ida", "I varapuheenjohtaja"),
+            ("Lehmuskallio Paula", "jäsen"),
+            ("Nguyen Chau", "jäsen"),
+            ("el Issaoui Naima", "jäsen"),
+            ("Sainio Jari", "jäsen"),
+            ("Heidi Blomberg", "varajäsen"),
+        ])
+
+    def test_no_table(self):
+        self.assertEqual(ktweb.parse_participants("Kokouksen laillisuus\nTodettiin."), [])
+
+    def test_inline_names_resolve_against_the_cover(self):
+        (vote,) = ktweb.parse_inline_votes(
+            "Äänestyksessä annettiin 1 jaa-ääni (Suursalmi-Seppälä) ja 3 ei-ääntä "
+            "(Ahava, Lahti ja Lundström)."
+        )
+        self.assertEqual(vote["named_by"], "surname")
+        prosevotes.resolve_surnames(vote, ktweb.parse_participants(LAUTAKUNTA_COVER))
+        self.assertEqual(vote["jaa"], ["Suursalmi-Seppälä Riikka"])
+        self.assertEqual(vote["ei"], ["Ahava Marja", "Lahti Timo", "Lundström Kenneth"])
+        self.assertEqual(vote["unresolved"], [])
+
+    def test_count_only_tally_is_not_a_surname_vote(self):
+        (vote,) = ktweb.parse_inline_votes("annettiin 53 jaa-ääntä, 12 ei-ääntä ja yksi tyhjä-ääni")
+        self.assertNotIn("named_by", vote)
 
 
 if __name__ == "__main__":

@@ -66,7 +66,9 @@ class OncloudosEngine:
     def parse_item(self, muni: Municipality, sources: dict, meeting: dict) -> dict:
         return parse_item(sources["page"])
 
-    def participants(self, muni: Municipality, meeting: dict, read_text) -> list[tuple[str, str]] | None:
+    def participants(
+        self, muni: Municipality, meeting: dict, read_text, read_bytes=None
+    ) -> list[tuple[str, str]] | None:
         """The meeting page's Osallistujat rows, or None when the page is unavailable."""
         page = read_text(meeting.get("url") or muni.url(page="meeting", id=meeting["id"]))
         return None if page is None else parse_participants(page)
@@ -528,7 +530,13 @@ def _votes_from_attachments(
 
 
 def _participants_reader(
-    engine, muni: Municipality, meeting: dict, read_cached, body_dir: str, term_memo: dict
+    engine,
+    muni: Municipality,
+    meeting: dict,
+    read_cached,
+    body_dir: str,
+    term_memo: dict,
+    read_cached_bytes=None,
 ):
     """A memoised zero-argument reader for `apply_item`'s surname resolution, or None when the
     engine has no participant list (KTweb). It returns
@@ -553,14 +561,14 @@ def _participants_reader(
             for path in sorted((DATA_ROOT / muni.slug / "meetings" / body_dir).glob("*.json")):
                 other = json.loads(path.read_text(encoding="utf-8"))
                 if muni.term_for_date(other.get("date")) is term:
-                    rows.extend(engine.participants(muni, other, read_cached) or [])
+                    rows.extend(engine.participants(muni, other, read_cached, read_cached_bytes) or [])
             term_memo[key] = rows
         return term_memo[key]
 
     def read():
         if not memo:
             memo.append({
-                "meeting": engine.participants(muni, meeting, read_cached),
+                "meeting": engine.participants(muni, meeting, read_cached, read_cached_bytes),
                 "term": term_rows,  # called only when a surname misses the meeting's list
                 "aliases": muni.surname_aliases,
             })
@@ -594,10 +602,15 @@ def crawl_meeting(
         path = cache_path(fetcher.cache_dir, url)
         return path.read_text(encoding="utf-8") if path.exists() else None
 
+    def read_cached_bytes(url: str) -> bytes | None:
+        path = cache_path(fetcher.cache_dir, url).with_suffix(".bin")
+        return path.read_bytes() if path.exists() else None
+
     # `term_memo` is shared across a body crawl so the term pool is built once, not per meeting.
     # A live crawl sees only the meetings on disk so far; `reparse` afterwards is canonical.
     participants = _participants_reader(
-        engine, muni, meeting, read_cached, body_slug, {} if term_memo is None else term_memo
+        engine, muni, meeting, read_cached, body_slug, {} if term_memo is None else term_memo,
+        read_cached_bytes,
     )
     for item in meeting["items"]:
         item_url = engine.item_url(muni, item)
@@ -709,12 +722,18 @@ def reparse(
             return None
         return path.read_bytes()
 
+    def cached_cover(url: str) -> bytes | None:
+        # A participant list (KTweb's kansilehti). A miss means no list, not a missing roll
+        # call, so it is not counted in `pdf_misses`.
+        path = cache_path(cache_dir, url).with_suffix(".bin")
+        return path.read_bytes() if path.exists() else None
+
     term_memo: dict = {}
     for path in paths:
         meeting = json.loads(path.read_text(encoding="utf-8"))
         roster = roster_for_meeting(muni, rosters, meeting) or Roster({})
         participants = _participants_reader(
-            engine, muni, meeting, cached_text, path.parent.name, term_memo
+            engine, muni, meeting, cached_text, path.parent.name, term_memo, cached_cover
         )
         for item in meeting.get("items", []):
             item_url = engine.item_url(muni, item)
