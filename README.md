@@ -217,7 +217,7 @@ counted.
 
 | section | what it is | what it is not |
 |---|---|---|
-| `roles`, `presence` | body and role per attended meeting, from the cached pages' Osallistujat tables (Kirkkonummi: from August 2022; Vantaa: the kansilehti, from 2026); a `varajäsen` row is a substitution | an attendance rate — the table lists nobody absent |
+| `roles`, `presence` | body and role per attended meeting, from the cached pages' Osallistujat tables (Kirkkonummi: from August 2022; Vantaa: the kansilehti from 2026, the Kooste prefix before it); a `varajäsen` row is a substitution | an attendance rate — the table lists nobody absent |
 | `participated` | every item of an attended meeting, `decided_by: consensus` or `vote` | what the person argued |
 | `votes` | the raw `his_side`, the round's `direction`, own-group and all-group tallies, `with_group`, `with_winner`, `solo`, `pole` (from `placed-votes.json`, else null), `suspect` | a position: read `direction` first, as everywhere in this repo |
 | `proposals` | each proposal with `outcome`: `adopted_unanimously` / `lapsed` from the handling text, `won_vote` / `lost_vote` from the round whose order sentence names the proposal, else `unknown` | a guess: no readable statement stays `unknown` |
@@ -343,10 +343,19 @@ surname ("annettiin 1 jaa-ääni (Suursalmi-Seppälä) ja 14 ei-ääntä (Ahava,
 `named_by: surname` and resolve through `prosevotes` against the meeting's kansilehti: its
 Osallistujat table, read as present members and deputies only (the chairs of other bodies,
 officials and the youth council's seats stay out of the voting pool). The kansilehti exists
-from 2026 on. Earlier meetings carry their table only inside the "Kooste" PDF, which bundles
-every attachment (tens to hundreds of MB) and is not read, so their surnames stay `unresolved`
-and count as `tuntematon`. A 2021 seat-grid "äänestysliite" (member | deputy | X under JAA/EI)
-records the seat's vote but not which of the two cast it, so it is not read either.
+from 2026 on. Earlier meetings carry the same table at the start of the "Kooste" PDF, which
+bundles every attachment (tens to hundreds of MB) and is served without Range support: the
+crawl reads a 2 MB prefix (8 MB when needed, `Fetcher.get_prefix`) and `ktweb.prefix_pdf`
+rebuilds a readable PDF from the complete objects in it. Koostes written by Apache FOP put
+every page object first and the page contents after the prefix, so those meetings keep no
+list and their surnames stay `unresolved` (`tuntematon`).
+
+A 2021 seat-grid "äänestysliite" (member | deputy | X under JAA/EI/TYHJÄ/POISSA, `seatgrid`)
+records the seat's vote, not which of the two cast it. The voter is named only where the
+meeting's list has exactly one of them present; otherwise the seat stays `unresolved`.
+Tarkastuslautakunta names its sides instead of JAA/EI ("Pohjaesitys sai 9 ääntä (…) ja
+muutosesitys 3 ääntä (…)"): the first side is stored as JAA, with `sides_named: true` and a
+direction quoting the sentence.
 
 ## Roster and party attribution
 
