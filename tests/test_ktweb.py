@@ -87,6 +87,17 @@ class StageTest(unittest.TestCase):
         _, own = ktweb._own_stage(ITEM, {"date": "2000-01-01"})
         self.assertIn("Kaupunginhallituksen esitys:", own)
 
+    def test_header_without_section_number(self):
+        # Kaupunginhallitus 2.6.2025 (3164072): the lautakunta's stage, then one without "§ n".
+        text = (
+            "Kaupunkiympäristölautakunta 13.5.2025 § 7\n\nKäsittely:\nÄänestyksessä annettiin 12 jaa-ääntä "
+            "(Ahokas) ja 4 ei-ääntä (Karhu).\n\nPäätös:\nHyväksyttiin.\n\n_____\n\n"
+            "Kaupunginhallitus 2.6.2025\n\nKaupunginjohtajan esitys:\nPäätetään hyväksyä.\n\nPäätös:\nHyväksyttiin.\n"
+        )
+        _, own = ktweb._own_stage(text, {"date": "2025-06-02"})
+        self.assertNotIn("annettiin", own)
+        self.assertEqual(ktweb.parse_item(text, {"date": "2025-06-02"}, [])["votes"], [])
+
     def test_no_header_means_whole_text(self):
         preamble, own = ktweb._own_stage("Päätös:\nTodettiin.\n", MEETING)
         self.assertEqual(preamble, "")
