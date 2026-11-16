@@ -18,7 +18,7 @@ import requests
 from pathlib import Path
 from urllib.parse import urljoin
 
-from . import cloudnc, ktweb, prosevotes
+from . import cloudnc, ktweb, prosevotes, seatgrid
 from .config import Municipality
 from .elections import build_roster_and_candidates
 from .http import Fetcher, cache_path
@@ -333,6 +333,15 @@ def apply_item(
                     f"  note {item['id']}: unresolved surnames {vote['unresolved']}",
                     file=sys.stderr,
                 )
+
+    if any(v.get("named_by") == "seat" for v in item["votes"]):
+        # A seat grid (`seatgrid`): the voter is whichever of member and deputy attended.
+        ctx = (participants() if participants else None) or {}
+        present = prosevotes.voting_pool(ctx.get("meeting") or [])
+        for vote in item["votes"]:
+            seatgrid.resolve_seats(vote, present)
+            if vote.get("unresolved") and vote.get("named_by") == "seat":
+                print(f"  note {item['id']}: unresolved seats {vote['unresolved']}", file=sys.stderr)
 
     directions = parsed["directions"]
     for vi, vote in enumerate(item["votes"], 1):

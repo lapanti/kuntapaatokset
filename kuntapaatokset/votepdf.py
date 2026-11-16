@@ -40,10 +40,12 @@ import subprocess
 # keeps out "Äänestysalueet 2027". Vantaa puts the section first: "§ 6 äänestykset",
 # "§ 15 äänestysraportti". Länsi-Uusimaa titles every report "Äänestystiedot: <item title>";
 # Espoo uses that title once, for a jaosto's earlier roll call, which `report_meeting_date`
-# lets the crawler tell apart from this meeting's vote.
+# lets the crawler tell apart from this meeting's vote. Vantaa's 2021 lautakunnat attach a seat
+# grid, "Kaupunkikulttuurilautakunnan äänestysliite 1 asia 7", "§ 8 Vapaa-ajan lautakunnan
+# äänestysliite_170821" (`parse_seat_grid`).
 VOTE_ATTACHMENT_RE = re.compile(
     r"^Äänestys(?:lista|listat|raportti|tulosraportti|tiedot)?\b"
-    r"|äänestys(?:lista|listat|raportti|tulosraportti)\b|\bäänestykset\b",
+    r"|äänestys(?:lista|listat|raportti|tulosraportti)\b|\bäänestykset\b|äänestysliite",
     re.I,
 )
 
@@ -460,6 +462,10 @@ def parse_vote_pdf(text: str) -> list[dict]:
     vocab = _report_vocab(text)
     if vocab:
         return _parse_vote_report(text, vocab)
+    from .seatgrid import GRID_HEADER_RE, parse_seat_grid
+
+    if GRID_HEADER_RE.search(text):
+        return parse_seat_grid(text)
 
     section = _SECTION_RE.search(text)
     section_label = f"§ {section.group(1)}" if section else None
