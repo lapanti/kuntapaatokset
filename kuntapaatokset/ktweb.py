@@ -487,6 +487,8 @@ _COLUMN_ROLES = {
 # is their role here. Any other column ("Lisäjäsen", "Kaupunginvaltuuston puheenjohtajisto")
 # qualifies the written role, which keeps those rows out of `prosevotes.voting_pool`.
 _MEMBER_ROLES = {"jäsen", "varajäsen", "valtuutettu", "varavaltuutettu"}
+# Keskusvaalilautakunta writes "Palmu Hannu, pj" / "Pirjetä Matti, vpj".
+_ROLE_ABBREVIATIONS = {"pj": "puheenjohtaja", "vpj": "varapuheenjohtaja"}
 
 
 def cover_docid(agenda_page: str) -> str | None:
@@ -526,8 +528,9 @@ def parse_participants(text: str) -> list[tuple[str, str]]:
         cells = [(m.start(), m.group(0)) for m in _CELL_RE.finditer(line)]
         people = [(i, _PERSON_RE.match(c)) for i, (_, c) in enumerate(cells)]
         if not any(p for _, p in people):
-            # A header line names the columns that follow; anything else is a continuation.
-            if cells and cells[0][1][0].isupper():
+            # A header line names the columns that follow; anything else is a continuation,
+            # including a wrapped name ("Forsblom-Prittinen" / "Frida" in the right column).
+            if cells and cells[0][1][0].isupper() and cells[0][0] <= 4:
                 found = [
                     (start, _column_role(c)) for start, c in cells
                     if c.lower() not in _PRESENCE_HEADERS and c.lower() != "osallistujat"
@@ -553,6 +556,7 @@ def parse_participants(text: str) -> list[tuple[str, str]]:
             column = [role for col, role in columns if col <= start + 4]
             column_role = column[-1] if column else ""
             role = (person.group("role") or "").strip(" ,")
+            role = _ROLE_ABBREVIATIONS.get(role.lower(), role)
             if not role:
                 role = column_role
             elif column_role and column_role not in _MEMBER_ROLES:

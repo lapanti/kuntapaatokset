@@ -327,6 +327,24 @@ Osallistujat
         pool = prosevotes.voting_pool(rows)
         self.assertEqual(pool, ["Kaukola Ulla", "Kasonen Mika", "Tuomainen Anni Juulia"])
 
+    def test_wrapped_deputy_name_is_not_a_header(self):
+        # Kaupunginhallitus 8.6.2026: "Frida" wraps onto a line of its own.
+        rows = ktweb.parse_participants("""\
+  Osallistujat
+
+Jäsenet                                      Läsnä          Varajäsenet           Läsnä
+Kasonen Mika, I varapuheenjohtaja                    X      Forsblom-Prittinen
+                                                            Frida
+Abdi Faysal                                          X      Koskelin Kia
+""")
+        self.assertEqual(rows, [("Kasonen Mika", "I varapuheenjohtaja"), ("Abdi Faysal", "jäsen")])
+
+    def test_abbreviated_chair_roles(self):
+        rows = ktweb.parse_participants(
+            "Osallistujat\nJäsenet                Varajäsenet\nPalmu Hannu, pj      x\nPirjetä Matti, vpj   x\n"
+        )
+        self.assertEqual(rows, [("Palmu Hannu", "puheenjohtaja"), ("Pirjetä Matti", "varapuheenjohtaja")])
+
     def test_valtuusto_two_member_columns(self):
         rows = ktweb.parse_participants(VALTUUSTO_COVER)
         self.assertEqual(rows, [
