@@ -919,7 +919,39 @@ def parse_dissents(text: str | None) -> list[dict]:
     return out
 
 
-def parse_item(page: str) -> dict:
+# A stage header inside the item: "Kirkkonummen Vesi-liikelaitoksen johtokunta 19.10.2022 § 44",
+# then the page's non-breaking spacer. A reference in prose ("… korvaa 6.10.2021 § 48
+# hyväksytyn", "poistettu virheen korjaamiseksi 19.10.2022 § 42.") runs on into text instead.
+_STAGE_HEADER_RE = re.compile(
+    r"(?<=\xa0)\s*(?P<body>[A-ZÅÄÖ][^\xa0\n§]{2,80}?)\s+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})\s*§\s*\d+(?=\s*\xa0)"
+)
+
+
+def _own_stage_start(own: str, meeting_date: str | None) -> int:
+    """Where this meeting's own handling begins. A body that handled an item twice (the first
+    decision withdrawn for correction, then decided again) prints both stages before any
+    `Päätöshistoria`: "… johtokunta 21.09.2022 § 34 …" then "… johtokunta 19.10.2022 § 44 …".
+    The own stage then starts at the last header dated like the meeting, and only when an
+    earlier-dated header **of the same body** precedes it. Another body's stage before it (the
+    hallitus' stage on a valtuusto item) is the item's preparation and stays; a single-stage
+    page is read whole, as before."""
+    if not meeting_date:
+        return 0
+    headers = list(_STAGE_HEADER_RE.finditer(own))
+    dates = [iso_date(h.group("date")) for h in headers]
+    own_index = max((i for i, d in enumerate(dates) if d == meeting_date), default=None)
+    if not own_index:
+        return 0
+    body = re.sub(r"\W+", "", headers[own_index].group("body")).lower()
+    if not any(
+        dates[i] < meeting_date and re.sub(r"\W+", "", headers[i].group("body")).lower() == body
+        for i in range(own_index)
+    ):
+        return 0
+    return headers[own_index].start()
+
+
+def parse_item(page: str, meeting_date: str | None = None) -> dict:
     repaired = repair_encoding(page)
     text = to_text(repaired)
     # Votes, decision and sections belong to THIS body's handling, which precedes
@@ -927,6 +959,7 @@ def parse_item(page: str) -> dict:
     # whole item would pull sub-body roll calls — different membership and name order — into
     # the current meeting's votes, and overwrite this body's sections with an earlier stage's.
     own = _HISTORY_SPLIT_RE.split(to_text(content_region(repaired)), maxsplit=1)[0]
+    own = own[_own_stage_start(own, meeting_date):]
     sections = parse_sections(own)
     from . import prosevotes  # imports this module's markers; deferred to avoid a cycle
 

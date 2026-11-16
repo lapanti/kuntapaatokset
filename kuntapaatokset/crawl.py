@@ -64,7 +64,7 @@ class OncloudosEngine:
         return None if page is None else {"page": page}
 
     def parse_item(self, muni: Municipality, sources: dict, meeting: dict) -> dict:
-        return parse_item(sources["page"])
+        return parse_item(sources["page"], meeting_date=meeting.get("date"))
 
     def participants(
         self, muni: Municipality, meeting: dict, read_text, read_bytes=None
