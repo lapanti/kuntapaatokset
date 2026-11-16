@@ -227,9 +227,10 @@ def item_text(data: bytes) -> str:
 # has to be followed by a section label — `_stage_headers` checks that.
 # The § is missing where the stage was minuted before its number was set: "Kaupunginvaltuusto
 # 25.8.2025" (3207540), so it is optional; `_stage_headers` still requires a section label next
-# or a paragraph of its own.
+# or a paragraph of its own. The PDF text can also lose the § glyph alone: "Kaupunginvaltuusto
+# 16.12.2024 30" (3056371).
 _STAGE_RE = re.compile(
-    r"^[ \t]*(?P<body>[A-ZÅÄÖ][^\n§]{2,80}?)[ \t]+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})(?:[ \t]+§[ \t]*(?P<n>\d+))?[ \t]*$",
+    r"^[ \t]*(?P<body>[A-ZÅÄÖ][^\n§]{2,80}?)[ \t]+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})(?:[ \t]+§?[ \t]*(?P<n>\d+))?[ \t]*$",
     re.M,
 )
 

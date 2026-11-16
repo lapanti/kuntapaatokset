@@ -108,6 +108,14 @@ class StageTest(unittest.TestCase):
         self.assertIn("Kaupunginjohtajan esitys", own)
         self.assertEqual(ktweb.parse_item(text, {"date": "2021-11-01"}, [])["decision"], "Hyväksyttiin")
 
+    def test_header_that_lost_its_section_sign(self):
+        text = (
+            "Kaupunginhallitus 18.11.2024 § 24\n\nPäätös:\nHyväksyttiin.\n_____\n\n"
+            "Kaupunginvaltuusto 16.12.2024 30\n\nKaupunginhallituksen esitys:\nMerkitään.\n\nPäätös:\nMerkittiin.\n"
+        )
+        _, own = ktweb._own_stage(text, {"date": "2024-12-16"})
+        self.assertIn("Kaupunginhallituksen esitys", own)
+
     def test_dated_title_without_section_number_is_not_a_stage(self):
         text = "Numera Palvelut Oy:n varsinainen yhtiökokous 21.5.2026\n\nYhtiön kokous pidetään.\n\nPäätös:\nMerkittiin."
         preamble, own = ktweb._own_stage(text, {"date": "2026-05-12"})
