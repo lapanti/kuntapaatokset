@@ -137,6 +137,14 @@ def _dedupe_body(name: str) -> str:
     for n in range(len(words) // 2, 0, -1):
         if words[:n] == words[n : 2 * n]:
             return " ".join(words[:n])
+    # The committees name the meeting in the genitive and number it: "Tarkastuslautakunta
+    # Tarkastuslautakunnan kokous 7/2022 22.4.2022", "Vantaan Suun terveydenhuollon
+    # liikelaitoksen johtokunta Suun terveydenhuollon …". The meeting name starts again with
+    # the stem of one of the body's first two words.
+    stems = [(k, w[:5].lower()) for k, w in enumerate(words[:2]) if len(w) >= 4]
+    for n in range(1, len(words)):
+        if any(n > k and words[n][:5].lower() == stem for k, stem in stems):
+            return " ".join(words[:n])
     return name
 
 
@@ -488,7 +496,7 @@ def cover_docid(agenda_page: str) -> str | None:
 
 
 def _column_role(header: str) -> str:
-    h = re.sub(r"\s+", " ", header).strip().lower()
+    h = re.sub(r"\s+", " ", header).strip(" :").lower()
     return _COLUMN_ROLES.get(h, re.sub(r"jäsenet$", "jäsen", h))
 
 
@@ -591,6 +599,12 @@ class Engine:
         if cover:
             fetcher.get_bytes(file_url(muni, cover))
         return meeting
+
+    def meeting_body(self, meeting: dict) -> str | None:
+        """The body name from a stored meeting's caption, for `reparse`: the name is derived
+        from the caption, so a fix to `_dedupe_body` reaches meetings already on disk."""
+        meta = _CAPTION_RE.search(meeting.get("title") or "")
+        return _dedupe_body(re.sub(r"\s+", " ", meta.group("body")).strip()) if meta else None
 
     def participants(
         self, muni: Municipality, meeting: dict, read_text, read_bytes=None

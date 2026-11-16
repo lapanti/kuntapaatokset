@@ -741,6 +741,8 @@ def reparse(
     term_memo: dict = {}
     for path in paths:
         meeting = json.loads(path.read_text(encoding="utf-8"))
+        if hasattr(engine, "meeting_body"):
+            meeting["body"] = engine.meeting_body(meeting) or meeting.get("body")
         roster = roster_for_meeting(muni, rosters, meeting) or Roster({})
         participants = _participants_reader(
             engine, muni, meeting, cached_text, path.parent.name, term_memo, cached_cover

@@ -153,6 +153,34 @@ class MeetingPageTest(unittest.TestCase):
         self.assertEqual(ktweb._dedupe_body("Kaupunginvaltuusto Kaupunginvaltuusto TS"), "Kaupunginvaltuusto")
         self.assertEqual(ktweb._dedupe_body("Svenska kommittén Svenska kommittén"), "Svenska kommittén")
         self.assertEqual(ktweb._dedupe_body("Kaupunginhallitus Iltakoulu"), "Kaupunginhallitus Iltakoulu")
+        self.assertEqual(
+            ktweb._dedupe_body("Tarkastuslautakunta Tarkastuslautakunnan kokous 7/2022 22.4.2022"),
+            "Tarkastuslautakunta",
+        )
+        self.assertEqual(
+            ktweb._dedupe_body(
+                "Kaupunkikulttuurin ja hyvinvoinnin lautakunta Kaupunkikulttuurin ja hyvinvoinnin "
+                "lautakunnan kokous"
+            ),
+            "Kaupunkikulttuurin ja hyvinvoinnin lautakunta",
+        )
+        self.assertEqual(
+            ktweb._dedupe_body(
+                "Vantaan Suun terveydenhuollon liikelaitoksen johtokunta Suun terveydenhuollon "
+                "liikelaitoksen johtokunta"
+            ),
+            "Vantaan Suun terveydenhuollon liikelaitoksen johtokunta",
+        )
+        self.assertEqual(
+            ktweb._dedupe_body("Kaupunkiympäristölautakunnan lupajaosto Kaupunkiympäristölautakunnan lupajaosto"),
+            "Kaupunkiympäristölautakunnan lupajaosto",
+        )
+
+    def test_meeting_body_from_stored_caption(self):
+        meeting = {"title": "Kokouksen tiedot: Tarkastuslautakunta Tarkastuslautakunnan kokous "
+                            "7/2022 22.4.2022, Pöytäkirja 22.4.2022 14:00"}
+        self.assertEqual(ktweb.Engine().meeting_body(meeting), "Tarkastuslautakunta")
+        self.assertIsNone(ktweb.Engine().meeting_body({"title": None}))
 
     def test_cover_docid(self):
         self.assertEqual(ktweb.cover_docid(self.PAGE), "1")
