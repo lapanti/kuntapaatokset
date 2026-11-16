@@ -84,9 +84,10 @@ class Fetcher:
         self._last_request = time.monotonic()
         resp.raise_for_status()
         resp.encoding = _pick_encoding(resp.content, resp.apparent_encoding, resp.encoding)
-        text = resp.text
-        cached.write_text(text, encoding="utf-8")
-        return text
+        cached.write_text(resp.text, encoding="utf-8")
+        # Return what a cache read returns (universal newlines), so a live crawl and an
+        # offline `reparse` of the same page produce the same record.
+        return cached.read_text(encoding="utf-8")
 
     def get_bytes(self, url: str, *, force: bool = False) -> bytes:
         """Return raw response bytes for `url` (for binary downloads like ZIPs)."""
@@ -102,3 +103,29 @@ class Fetcher:
         resp.raise_for_status()
         cached.write_bytes(resp.content)
         return resp.content
+
+    def get_prefix(self, url: str, nbytes: int, *, force: bool = False) -> bytes:
+        """The first `nbytes` of the response body, the rest left unread.
+
+        For a large file whose opening pages are all that is needed (Vantaa's Kooste PDF,
+        which bundles every attachment) when the server answers no Range request. Cached under
+        `prefix_key(url, nbytes)`, so the offline readers find it with their usual `.bin` lookup.
+        """
+        cached = self._cache_path(prefix_key(url, nbytes)).with_suffix(".bin")
+        if cached.exists() and not force:
+            return cached.read_bytes()
+
+        wait = self.min_interval - (time.monotonic() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        with self._session.get(url, timeout=self.timeout, stream=True) as resp:
+            self._last_request = time.monotonic()
+            resp.raise_for_status()
+            data = resp.raw.read(nbytes, decode_content=True)
+        cached.write_bytes(data)
+        return data
+
+
+def prefix_key(url: str, nbytes: int) -> str:
+    """The cache key of a body prefix: the URL with a fragment the server never sees."""
+    return f"{url}#prefix={nbytes}"
