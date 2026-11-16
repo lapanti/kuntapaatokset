@@ -98,6 +98,16 @@ class StageTest(unittest.TestCase):
         self.assertNotIn("annettiin", own)
         self.assertEqual(ktweb.parse_item(text, {"date": "2025-06-02"}, [])["votes"], [])
 
+    def test_quoted_document_before_a_label_is_not_a_stage(self):
+        # Kaupunginhallitus 1.11.2021 (2341230): a quoted minutes title, then "Päätös:".
+        text = (
+            "Kaupunginhallitus 1.11.2021 § 4\n\nKaupunginjohtajan esitys:\nPäätetään.\nKäsittely:\n"
+            "Merkittiin päätös:\nTarkastuslautakunta pöytäkirja 06.10.2021\nPäätös:\nHyväksyttiin.\n"
+        )
+        _, own = ktweb._own_stage(text, {"date": "2021-11-01"})
+        self.assertIn("Kaupunginjohtajan esitys", own)
+        self.assertEqual(ktweb.parse_item(text, {"date": "2021-11-01"}, [])["decision"], "Hyväksyttiin")
+
     def test_dated_title_without_section_number_is_not_a_stage(self):
         text = "Numera Palvelut Oy:n varsinainen yhtiökokous 21.5.2026\n\nYhtiön kokous pidetään.\n\nPäätös:\nMerkittiin."
         preamble, own = ktweb._own_stage(text, {"date": "2026-05-12"})
