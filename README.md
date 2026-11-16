@@ -217,7 +217,7 @@ counted.
 
 | section | what it is | what it is not |
 |---|---|---|
-| `roles`, `presence` | body and role per attended meeting, from the cached pages' Osallistujat tables (Kirkkonummi: from August 2022); a `varajäsen` row is a substitution | an attendance rate — the table lists nobody absent |
+| `roles`, `presence` | body and role per attended meeting, from the cached pages' Osallistujat tables (Kirkkonummi: from August 2022; Vantaa: the kansilehti, from 2026); a `varajäsen` row is a substitution | an attendance rate — the table lists nobody absent |
 | `participated` | every item of an attended meeting, `decided_by: consensus` or `vote` | what the person argued |
 | `votes` | the raw `his_side`, the round's `direction`, own-group and all-group tallies, `with_group`, `with_winner`, `solo`, `pole` (from `placed-votes.json`, else null), `suspect` | a position: read `direction` first, as everywhere in this repo |
 | `proposals` | each proposal with `outcome`: `adopted_unanimously` / `lapsed` from the handling text, `won_vote` / `lost_vote` from the round whose order sentence names the proposal, else `unknown` | a guess: no readable statement stays `unknown` |
@@ -327,6 +327,7 @@ That is the `oncloudos` engine (`crawl.OncloudosEngine`). The `ktweb` engine
 | One meeting | `pk_asil_tweb.htm?bid=<meeting>` | `ktweb.parse_meeting` |
 | One agenda item | `https://<host>/ktwebscr/fileshow?doctype=3&docid=<item>` — a PDF, read with `pdftotext` | `ktweb.parse_item` |
 | Item attachments | `pk_attn_tweb.htm?id=<item>` | `ktweb.parse_attachments` |
+| Participants (from 2026) | the "Pöytäkirjan kansilehti" row of the meeting page — a PDF | `ktweb.parse_participants` |
 
 Body ids are KTweb `kirjaamo` ids (Vantaa: 55038 Kaupunginvaltuusto, 55015 Kaupunginhallitus);
 meeting ids are `bid`s and item ids are `docid`s. The meetings list needs a date window, which
@@ -336,6 +337,16 @@ date and reads the Dynasty-style sections (`<Role> esitys:` is the päätösehdo
 Vantaa's text names voters by surname at best, so the "Äänestysraportti" attachment — full
 names and the party the report states (`votes[].recorded_parties`) — is the roll call of
 record; the text's tally stands only where no report is attached, with the names it has.
+
+The lautakunnat, jaostot and the hallitus often attach no report and list the voters inline by
+surname ("annettiin 1 jaa-ääni (Suursalmi-Seppälä) ja 14 ei-ääntä (Ahava, …)"). Such rounds are
+`named_by: surname` and resolve through `prosevotes` against the meeting's kansilehti: its
+Osallistujat table, read as present members and deputies only (the chairs of other bodies,
+officials and the youth council's seats stay out of the voting pool). The kansilehti exists
+from 2026 on. Earlier meetings carry their table only inside the "Kooste" PDF, which bundles
+every attachment (tens to hundreds of MB) and is not read, so their surnames stay `unresolved`
+and count as `tuntematon`. A 2021 seat-grid "äänestysliite" (member | deputy | X under JAA/EI)
+records the seat's vote but not which of the two cast it, so it is not read either.
 
 ## Roster and party attribution
 
