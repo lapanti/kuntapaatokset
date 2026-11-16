@@ -49,7 +49,7 @@ from statistics import median
 
 from . import crawl
 from .config import Municipality
-from .http import cache_path
+from .http import cache_path, cached_bytes
 from .issues import norm_party
 from .parse import _proposal_kind, parse_dissents
 from .roster import Roster, normalize
@@ -222,10 +222,7 @@ def _cached_reader(cache_dir: str | Path):
 
 
 def _cached_bytes_reader(cache_dir: str | Path):
-    def read(url: str) -> bytes | None:
-        path = cache_path(cache_dir, url).with_suffix(".bin")
-        return path.read_bytes() if path.exists() else None
-    return read
+    return lambda url: cached_bytes(cache_dir, url)
 
 
 def _attendance(muni: Municipality, meetings, keys: set[str], cache_dir) -> tuple[dict[str, str], dict]:

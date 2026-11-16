@@ -22,6 +22,7 @@ from . import cloudnc, ktweb, prosevotes, seatgrid
 from .config import Municipality
 from .elections import build_roster_and_candidates
 from .http import Fetcher, cache_path
+from .http import cached_bytes as cache_read_bytes
 from .parse import (
     iso_date,
     parse_bodies,
@@ -612,8 +613,7 @@ def crawl_meeting(
         return path.read_text(encoding="utf-8") if path.exists() else None
 
     def read_cached_bytes(url: str) -> bytes | None:
-        path = cache_path(fetcher.cache_dir, url).with_suffix(".bin")
-        return path.read_bytes() if path.exists() else None
+        return cache_read_bytes(fetcher.cache_dir, url)
 
     # `term_memo` is shared across a body crawl so the term pool is built once, not per meeting.
     # A live crawl sees only the meetings on disk so far; `reparse` afterwards is canonical.
@@ -744,8 +744,7 @@ def reparse(
     def cached_cover(url: str) -> bytes | None:
         # A participant list (KTweb's kansilehti). A miss means no list, not a missing roll
         # call, so it is not counted in `pdf_misses`.
-        path = cache_path(cache_dir, url).with_suffix(".bin")
-        return path.read_bytes() if path.exists() else None
+        return cache_read_bytes(cache_dir, url)
 
     term_memo: dict = {}
     for path in paths:

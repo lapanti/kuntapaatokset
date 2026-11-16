@@ -36,8 +36,11 @@ from __future__ import annotations
 import html
 import re
 import subprocess
+import sys
 from datetime import date
 from urllib.parse import urlencode
+
+import requests
 
 from . import parse as dynasty
 from .config import Municipality
@@ -322,7 +325,8 @@ _COUNT = r"(\d+|yksi|kaksi|kolme|neljä|viisi|kuusi|seitsemän|kahdeksan|yhdeks�
 # "jaa-ääntä", "jaa ääntä", "ei -ääntä", "eiääntä": the clerks space and hyphenate freely. A
 # voter list normally closes with ")"; one the clerk left open ("(Hartikainen, Karhu. Puheen-
 # johtaja totesi …") ends at the sentence's full stop instead of the next parenthesis.
-_VOTERS = r"(?:\s*\(([^)]*?)(?:\)|\.(?=\s+[A-ZÅÄÖ])))?"
+# A closed list wins, so an initial inside it ("Laakso V. Rahkala") does not end it.
+_VOTERS = r"(?:\s*\(((?:[^()]*(?=\)))|(?:[^)]*?(?=\.\s+[A-ZÅÄÖ])))[).])?"
 _INLINE_VOTE_RE = re.compile(
     rf"annettiin\s+{_COUNT}\s+jaa\s*-?\s*ään\w*{_VOTERS}"
     rf"(?:\s*,\s*|\s+ja\s+){_COUNT}\s+ei\s*-?\s*ään\w*{_VOTERS}"
@@ -441,7 +445,7 @@ def _stage_headers(text: str) -> list[re.Match]:
         # Without "§ n" a title or a quoted document can look the same ("Numera Palvelut Oy:n
         # varsinainen yhtiökokous 21.5.2026", "Tarkastuslautakunta pöytäkirja 06.10.2021"), so
         # it is a stage only right after the "_____" that closes the previous one, with a label next.
-        elif labelled and re.search(r"(?:^|\n)[ \t]*_{3,}[ \t]*\n\s*$", text[: m.start()]):
+        elif labelled and re.fullmatch(r"[ \t]*_{3,}", text[: m.start()].rstrip().rsplit("\n", 1)[-1]):
             out.append(m)
     return out
 
@@ -465,6 +469,17 @@ def _own_stage(text: str, meeting: dict) -> tuple[str, str]:
     return preamble, text[own.end():end]
 
 
+def _foreign_fallback(text: str, meeting: dict) -> bool:
+    """Whether `_own_stage` fell back to a header of another body: no header is dated like the
+    meeting and the last one names a body other than the meeting's."""
+    headers = _stage_headers(text)
+    date, body = meeting.get("date"), meeting.get("body")
+    if not headers or not date or not body or any(_iso_date(h.group("date")) == date for h in headers):
+        return False
+    key = lambda s: re.sub(r"\W+", "", s).lower()  # noqa: E731
+    return key(headers[-1].group("body")) != key(body)
+
+
 def parse_item(text: str, meeting: dict, attachments: list[dict] | None) -> dict:
     """The same dict `parse.parse_item` builds from a Dynasty page, from a KTweb item text.
 
@@ -477,7 +492,10 @@ def parse_item(text: str, meeting: dict, attachments: list[dict] | None) -> dict
     background = re.sub(r"\s+", " ", preamble).strip()
     if background and "selostus" not in sections:
         sections["selostus"] = background
-    votes = parse_inline_votes(own) or dynasty.parse_votes(own)
+    # The fallback block of another body (no stage of this meeting was found) is that body's
+    # handling: its roll calls are not this meeting's, so none are read from it. Its sections
+    # stay, as the nearest record of what was decided.
+    votes = [] if _foreign_fallback(text, meeting) else (parse_inline_votes(own) or dynasty.parse_votes(own))
     kasittely = sections.get("kasittely")
     directions = list(dynasty.parse_directions(own, votes, kasittely))
     # A round whose sentence names its sides carries its own direction (`_named_sides_vote`).
@@ -561,6 +579,7 @@ _KOOSTE_RE = re.compile(
     r'Kooste \(PDF\)\s*»\s*<a\s+href="[^"]*fileshow\?doctype=3&(?:amp;)?docid=(\d+)', re.I
 )
 KOOSTE_PREFIXES = (2_097_152, 8_388_608)  # bytes; the larger one only when the first lacks it
+_KOOSTE_ROWS: dict[str, list[tuple[str, str]]] = {}  # parsed rows per prefix cache key
 _KOOSTE_PAGES = 8
 
 
@@ -709,9 +728,15 @@ class Engine:
         if cover:
             fetcher.get_bytes(file_url(muni, cover))
         elif kooste:
-            for nbytes in KOOSTE_PREFIXES:
-                if _HAS_PARTICIPANTS_RE.search(kooste_text(fetcher.get_prefix(file_url(muni, kooste), nbytes))):
-                    break
+            # Attendance is an enrichment: a failed or unreadable download is reported and the
+            # meeting is still crawled; its surnames then stay unresolved.
+            try:
+                for nbytes in KOOSTE_PREFIXES:
+                    data = fetcher.get_prefix(file_url(muni, kooste), nbytes)
+                    if _HAS_PARTICIPANTS_RE.search(kooste_text(data)) or b"Apache FOP" in data[:4096]:
+                        break  # found, or a FOP file whose page contents no prefix reaches
+            except (requests.RequestException, OSError) as exc:
+                print(f"  WARNING meeting {meeting_id}: Kooste prefix unavailable ({exc}); no participant list", file=sys.stderr)
         return meeting
 
     def meeting_body(self, meeting: dict) -> str | None:
@@ -739,11 +764,15 @@ class Engine:
             return []
         missing = True
         for nbytes in KOOSTE_PREFIXES:
-            data = read_bytes(prefix_key(file_url(muni, kooste), nbytes))
-            if data is None:
-                continue
+            key = prefix_key(file_url(muni, kooste), nbytes)
+            if key in _KOOSTE_ROWS:  # rendering a prefix runs pdftotext; once per process
+                rows = _KOOSTE_ROWS[key]
+            else:
+                data = read_bytes(key)
+                if data is None:
+                    continue
+                rows = _KOOSTE_ROWS[key] = parse_participants(kooste_text(data))
             missing = False
-            rows = parse_participants(kooste_text(data))
             if rows:
                 return rows
         return None if missing else []
@@ -759,7 +788,14 @@ class Engine:
         if data is None:
             return None
         attn_url = item.get("attachments_url")
-        attn = read_text(attn_url) if attn_url else ""
+        try:
+            attn = read_text(attn_url) if attn_url else ""
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+            # The document is public; only its attachments page is not. Keep the item.
+            print(f"  WARNING {item['id']}: attachments page 404, attachments not listed", file=sys.stderr)
+            attn = None
         return {"document": data, "attachments_page": attn}
 
     def parse_item(self, muni: Municipality, sources: dict, meeting: dict) -> dict:

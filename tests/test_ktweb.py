@@ -235,9 +235,12 @@ class MeetingPageTest(unittest.TestCase):
         # The small prefix lacks the table and the large one has it.
         texts = {b"small": "Sisällysluettelo", b"large": LAUTAKUNTA_COVER}
         with mock.patch.object(ktweb, "kooste_text", lambda data: texts[data]):
+            ktweb._KOOSTE_ROWS.clear()
             rows = engine.participants(MUNI, meeting, read_text, {small: b"small", large: b"large"}.get)
             self.assertEqual(rows[0], ("Kähärä Sirkka-Liisa", "puheenjohtaja"))
+            ktweb._KOOSTE_ROWS.clear()
             self.assertEqual(engine.participants(MUNI, meeting, read_text, {small: b"small"}.get), [])
+        ktweb._KOOSTE_ROWS.clear()
 
     def test_prefix_pdf_keeps_complete_objects_and_adds_a_page_tree(self):
         data = (b"%PDF-1.6\n1 0 obj <</Type /Page/Contents 2 0 R>> endobj\n"
@@ -481,6 +484,36 @@ Phull Manav                                 poissa            Multala Sari
         self.assertEqual(vote["jaa"], ["Orpana", "Hakala", "Friman"])
         self.assertEqual(vote["ei"], ["Ibrahim", "Letto"])
         self.assertEqual(vote["named_by"], "surname")
+
+    def test_closed_list_keeps_an_initial(self):
+        (vote,) = ktweb.parse_inline_votes(
+            "annettiin 3 jaa-ääntä (Laakso V. Rahkala, Kotiranta) ja 1 ei-ääni (Ahava)."
+        )
+        self.assertEqual(vote["jaa"], ["Laakso V. Rahkala", "Kotiranta"])
+        self.assertEqual(vote["ei"], ["Ahava"])
+
+    def test_another_bodys_fallback_stage_yields_no_votes(self):
+        text = (
+            "Kaupunkiympäristölautakunta 13.5.2025 § 7\n\nKäsittely:\nÄänestyksessä annettiin 12 jaa-ääntä "
+            "(Ahokas) ja 4 ei-ääntä (Karhu).\n\nPäätös:\nHyväksyttiin.\n"
+        )
+        p = ktweb.parse_item(text, {"date": "2025-06-02", "body": "Kaupunginhallitus"}, [])
+        self.assertEqual(p["votes"], [])
+        self.assertEqual(p["decision"], "Hyväksyttiin")
+        same_body = ktweb.parse_item(text, {"date": "2025-06-02", "body": "Kaupunkiympäristölautakunta"}, [])
+        self.assertEqual(len(same_body["votes"]), 1)
+
+    def test_attachments_page_404_keeps_the_item(self):
+        import requests
+
+        resp = requests.Response()
+        resp.status_code = 404
+
+        def read_text(url):
+            raise requests.HTTPError("404", response=resp)
+
+        sources = ktweb.Engine().item_sources(MUNI, {"id": "5", "attachments_url": "a"}, read_text, lambda u: b"%PDF-")
+        self.assertEqual(sources, {"document": b"%PDF-", "attachments_page": None})
 
     def test_named_sides_carry_their_own_direction(self):
         # Tarkastuslautakunta 9.4.2025.

@@ -126,6 +126,12 @@ class Fetcher:
         return data
 
 
+def cached_bytes(cache_dir: str | Path, url: str) -> bytes | None:
+    """The bytes `Fetcher.get_bytes` (or `get_prefix`, by its key) stored for `url`; None on a miss."""
+    path = cache_path(cache_dir, url).with_suffix(".bin")
+    return path.read_bytes() if path.exists() else None
+
+
 def prefix_key(url: str, nbytes: int) -> str:
     """The cache key of a body prefix: the URL with a fragment the server never sees."""
     return f"{url}#prefix={nbytes}"
