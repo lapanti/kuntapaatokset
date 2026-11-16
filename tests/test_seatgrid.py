@@ -69,6 +69,9 @@ class SeatGridTest(unittest.TestCase):
         self.assertEqual([s["member"] for s in vote["seats"]], ["Funda Demiri", "Marjukka Kallio-Ouvinen"])
         self.assertEqual(vote["totals"], {"jaa": 1, "ei": 1, "tyhja": 0})
 
+    def test_grid_states_its_meeting(self):
+        self.assertEqual(votepdf.report_meeting_date(GRID), "12.10.2021")
+
     def test_attachment_titles(self):
         self.assertTrue(votepdf.is_vote_attachment("Kaupunkikulttuurilautakunnan äänestysliite 1 asia 7"))
         self.assertTrue(votepdf.is_vote_attachment("§ 8 Vapaa-ajan lautakunnan äänestysliite_170821"))

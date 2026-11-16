@@ -373,6 +373,25 @@ Abdi Faysal                                          X      Koskelin Kia
 """)
         self.assertEqual(rows, [("Kasonen Mika", "I varapuheenjohtaja"), ("Abdi Faysal", "jäsen")])
 
+    def test_times_as_presence_and_wrapped_roles(self):
+        # Tarkastuslautakunta 9.4.2025 (Kooste): times instead of "x", "poissa", roles wrapped.
+        rows = ktweb.parse_participants("""\
+  Osallistujat
+
+Jäsenet                                      Läsnä            Varajäsenet                         Läsnä
+Kaimio Tuire,                                  x              Kauppinen Sirpa
+puheenjohtaja
+Weckman Markku,                        klo 17.00–18.24,       Aidanjuuri Tanja
+varapuheenjohtaja                      klo 18.27–21.10
+Mutanen Tuomas                                  -             Friman Reija                          x
+Phull Manav                                 poissa            Multala Sari
+""")
+        self.assertEqual(rows, [
+            ("Kaimio Tuire", "puheenjohtaja"),
+            ("Weckman Markku", "varapuheenjohtaja"),
+            ("Friman Reija", "varajäsen"),
+        ])
+
     def test_abbreviated_chair_roles(self):
         rows = ktweb.parse_participants(
             "Osallistujat\nJäsenet                Varajäsenet\nPalmu Hannu, pj      x\nPirjetä Matti, vpj   x\n"

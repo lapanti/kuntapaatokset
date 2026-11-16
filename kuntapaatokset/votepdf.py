@@ -149,11 +149,14 @@ def is_vote_attachment(title: str | None) -> bool:
 _REPORT_MEETING_RE = re.compile(
     r"^\s*(?:Kokous|Meeting):?\s+\S.*?\b(\d{1,2}\.\d{1,2}\.\d{4})\s*$", re.M
 )
+# The seat grid's heading: "KAUPUNKIKULTTUURILAUTAKUNNAN KOKOUS 12.10.2021 asia 7 / § 7, …",
+# "VAPAA-AJAN LAUTAKUNNAN KOKOUS 17.8.2021 § 8" — the hallitus attaches a lautakunta's grid.
+_GRID_MEETING_RE = re.compile(r"^\s*[A-ZÅÄÖ-]+(?: [A-ZÅÄÖ-]+)* KOKOUS (\d{1,2}\.\d{1,2}\.\d{4})\b", re.M)
 
 
 def report_meeting_date(text: str) -> str | None:
-    """The `d.m.yyyy` date of the session a Cloudmeeting report was recorded in, if stated."""
-    m = _REPORT_MEETING_RE.search(text)
+    """The `d.m.yyyy` date of the session a report was recorded in, if stated."""
+    m = _REPORT_MEETING_RE.search(text) or _GRID_MEETING_RE.search(text)
     return m.group(1) if m else None
 
 

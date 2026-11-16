@@ -222,8 +222,11 @@ def item_text(data: bytes) -> str:
 # "Kaupunginhallitus 24.8.2026 § 6", "Kaupunginvaltuusto 21.9.2026 § 5". A prose line can end
 # the same way ("… on ollut kaupunginhallituksen päätöksen 26.1.2026 § 16"), so a header also
 # has to be followed by a section label — `_stage_headers` checks that.
+# The § is missing where the stage was minuted before its number was set: "Kaupunginvaltuusto
+# 25.8.2025" (3207540), so it is optional; `_stage_headers` still requires a section label next
+# or a paragraph of its own.
 _STAGE_RE = re.compile(
-    r"^[ \t]*(?P<body>[A-ZÅÄÖ][^\n§]{2,80}?)[ \t]+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})[ \t]+§[ \t]*(?P<n>\d+)[ \t]*$",
+    r"^[ \t]*(?P<body>[A-ZÅÄÖ][^\n§]{2,80}?)[ \t]+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})(?:[ \t]+§[ \t]*(?P<n>\d+))?[ \t]*$",
     re.M,
 )
 
@@ -519,7 +522,8 @@ _PERSON_RE = re.compile(
     rf"^(?P<name>(?:(?:af|av|von|van|de|da|di|el|al)\s+)*[{_UPPER}][^\s,]*(?:\s+[{_UPPER}][^\s,]*)+)"
     r"(?:\s*,\s*(?P<role>.*?))?(?:\s+(?P<mark>[xX-]))?\s*$"
 )
-_PRESENT_RE = re.compile(r"^x(?:\s|\(|$)", re.I)
+# "x", "x (klo 16.40–20.19, §:t 3–17)", or only the times attended: "klo 17.00–18.24,".
+_PRESENT_RE = re.compile(r"^(?:x(?:\s|\(|$)|klo\s+\d{1,2}[.:]\d{2}|\d{1,2}[.:]\d{2}\s*[–-])", re.I)
 _PRESENCE_HEADERS = {"läsnä", "paikalla"}
 _COLUMN_ROLES = {
     "jäsenet": "jäsen",
@@ -599,6 +603,7 @@ def parse_participants(text: str) -> list[tuple[str, str]]:
     seen: set[str] = set()
     columns: list[tuple[int, str]] = []
     inside = False
+    pending: tuple[int, str] | None = None  # a row whose role wraps onto the next line
     for line in text.splitlines():
         if not inside:
             inside = bool(_PARTICIPANTS_START_RE.match(line))
@@ -610,6 +615,14 @@ def parse_participants(text: str) -> list[tuple[str, str]]:
             continue
         cells = [(m.start(), m.group(0)) for m in _CELL_RE.finditer(line)]
         people = [(i, _PERSON_RE.match(c)) for i, (_, c) in enumerate(cells)]
+        if pending is not None and cells and cells[0][0] <= 4 and cells[0][1][:1].islower():
+            # "Kaimio Tuire," / "puheenjohtaja": the role wrapped onto the next line.
+            index, column_role = pending
+            role = _ROLE_ABBREVIATIONS.get(cells[0][1].lower(), cells[0][1].strip(" ,"))
+            if column_role and column_role not in _MEMBER_ROLES:
+                role = f"{role} ({column_role})"
+            rows[index] = (rows[index][0], role)
+        pending = None
         if not any(p for _, p in people):
             # A header line names the columns that follow; anything else is a continuation,
             # including a wrapped name ("Forsblom-Prittinen" / "Frida" in the right column).
@@ -650,6 +663,8 @@ def parse_participants(text: str) -> list[tuple[str, str]]:
             if name not in seen:
                 seen.add(name)
                 rows.append((name, role))
+                if i == 0 and cells[i][1].rstrip().endswith(",") and not person.group("role"):
+                    pending = (len(rows) - 1, column_role)
     return rows
 
 
