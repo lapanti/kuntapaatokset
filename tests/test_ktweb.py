@@ -345,6 +345,17 @@ Osallistujat
         self.assertEqual(vote["jaa"], ["Ahokas", "Eklund", "Aura"])
         self.assertEqual(vote["ei"], ["Hartikainen", "Karhu"])
 
+    def test_label_first_form(self):
+        # Sosiaali- ja terveyslautakunta 14.12.2021.
+        (vote,) = ktweb.parse_inline_votes(
+            "JAA-ääniä annettiin 3 (Orpana, Hakala, Friman) ja Ei-ääniä 2 (Ibrahim, Letto), "
+            "joten pohjaesitys jäi voimaan"
+        )
+        self.assertEqual(vote["totals"], {"jaa": 3, "ei": 2, "tyhja": 0})
+        self.assertEqual(vote["jaa"], ["Orpana", "Hakala", "Friman"])
+        self.assertEqual(vote["ei"], ["Ibrahim", "Letto"])
+        self.assertEqual(vote["named_by"], "surname")
+
     def test_count_only_tally_is_not_a_surname_vote(self):
         (vote,) = ktweb.parse_inline_votes("annettiin 53 jaa-ääntä, 12 ei-ääntä ja yksi tyhjä-ääni")
         self.assertNotIn("named_by", vote)

@@ -316,6 +316,15 @@ _INLINE_VOTE_RE = re.compile(
     rf"(?:(?:\s*,\s*|\s+ja\s+){_COUNT}\s+tyhj\w*(?:\s*-?\s*ään\w*)?{_VOTERS})?",
     re.I,
 )
+# The label-first form, Sosiaali- ja terveyslautakunta 2021: "JAA-ääniä annettiin 9 (Orpana, …)
+# ja Ei-ääniä 4 (Ibrahim, …)".
+_SEP = r"(?:\s*,\s*|\s+ja\s+)"
+_INLINE_VOTE_LABEL_FIRST_RE = re.compile(
+    rf"jaa\s*-?\s*ään\w*\s+annettiin\s+{_COUNT}{_VOTERS}"
+    rf"{_SEP}ei\s*-?\s*ään\w*(?:\s+annettiin)?\s+{_COUNT}{_VOTERS}"
+    rf"(?:{_SEP}tyhj\w*(?:\s*-?\s*ään\w*)?(?:\s+annettiin)?\s+{_COUNT}{_VOTERS})?",
+    re.I,
+)
 
 
 def _count(word: str) -> int:
@@ -340,7 +349,11 @@ def parse_inline_votes(text: str) -> list[dict]:
     `named_by: "surname"`, so `crawl` resolves the surnames against the meeting's kansilehti
     (`parse_participants`) where one exists."""
     votes = []
-    for m in _INLINE_VOTE_RE.finditer(text):
+    matches = sorted(
+        [*_INLINE_VOTE_RE.finditer(text), *_INLINE_VOTE_LABEL_FIRST_RE.finditer(text)],
+        key=lambda m: m.start(),
+    )
+    for m in matches:
         jaa_n, jaa_names, ei_n, ei_names, tyhja_n, tyhja_names = m.groups()
         vote = {
             "jaa": _names(jaa_names),
