@@ -98,6 +98,12 @@ class StageTest(unittest.TestCase):
         self.assertNotIn("annettiin", own)
         self.assertEqual(ktweb.parse_item(text, {"date": "2025-06-02"}, [])["votes"], [])
 
+    def test_dated_title_without_section_number_is_not_a_stage(self):
+        text = "Numera Palvelut Oy:n varsinainen yhtiökokous 21.5.2026\n\nYhtiön kokous pidetään.\n\nPäätös:\nMerkittiin."
+        preamble, own = ktweb._own_stage(text, {"date": "2026-05-12"})
+        self.assertEqual(preamble, "")
+        self.assertIn("Numera Palvelut", own)
+
     def test_no_header_means_whole_text(self):
         preamble, own = ktweb._own_stage("Päätös:\nTodettiin.\n", MEETING)
         self.assertEqual(preamble, "")

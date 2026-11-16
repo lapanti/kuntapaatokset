@@ -434,7 +434,10 @@ def _stage_headers(text: str) -> list[re.Match]:
         )
         nxt = re.match(r"\s*([^\n]*)", following)
         label = _LABEL_RE.match(nxt.group(1) if nxt else "")
-        if isolated or (label and _label_key(label.group("label"))):
+        labelled = bool(label and _label_key(label.group("label")))
+        # Without "§ n" a title can look the same ("Numera Palvelut Oy:n varsinainen yhtiökokous
+        # 21.5.2026"), so only a section label after it makes it a stage.
+        if labelled or (isolated and m.group("n")):
             out.append(m)
     return out
 
