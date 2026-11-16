@@ -1,6 +1,7 @@
 """Tests for the KTweb (Vantaa) engine's text parsers, on text shaped like `pdftotext -layout`
 output of a paatokset.vantaa.fi item document."""
 
+import re
 import unittest
 
 from kuntapaatokset import ktweb, prosevotes
@@ -257,6 +258,28 @@ class MeetingPageTest(unittest.TestCase):
         self.assertNotIn(b"3 0 obj", pdf)
         self.assertIn(b"/Kids[1 0 R]/Count 1", pdf)
         self.assertIn(b"/Type/Catalog", pdf)
+
+    def test_page_objects_match_the_single_pattern(self):
+        pattern = re.compile(rb"(\d+) 0 obj\s*<<(?:(?!endobj).)*?/Type\s*/Page(?![s\w])", re.S)
+        cases = [
+            b"",
+            b"1 0 obj<</Type/Page>>endobj",
+            b"12 0 obj <</Type /Pages>> endobj 3 0 obj<</Type/Page/X>>endobj",
+            b"9 0 obj<</A 1>>stream 5 0 obj<</Type/Page>> endstream endobj",  # header in a stream
+            b"7 0 obj<</Type/Pagendobj",  # "/Pag" + "endobj" is no page
+            b"7 0 obj<</Type/Pag endobj 8 0 obj<</Type/Page",
+            b"x123456 0 obj<</Type/Page>>",
+            b"0 0 obj<</Type/Page>>",
+            b"1 0 obj<<2 0 obj<</Type/Page>>endobj",
+            b"4 0 obj<</Type/Page>>17 0 obj<</Type\n/Page>>endobj 99 0 objx 5 0 obj\n<</Type/Page>>",
+        ]
+        for data in cases:
+            self.assertEqual(ktweb._page_objects(data), pattern.findall(data), data)
+
+    def test_page_objects_linear_in_a_long_digit_run(self):
+        # A Kooste stream holds runs of 190 000 digits; the single pattern is quadratic there.
+        data = b"1 0 obj<</Length 9>>stream\n" + b"7" * 200_000 + b"\nendstream endobj\n2 0 obj<</Type/Page>>endobj"
+        self.assertEqual(ktweb._page_objects(data), [b"2"])
 
 
 # `pdftotext -layout` of a lautakunta kansilehti (Kaupunkiympäristölautakunta 6.10.2026),

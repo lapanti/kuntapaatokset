@@ -589,11 +589,60 @@ def kooste_docid(agenda_page: str) -> str | None:
     return m.group(1) if m else None
 
 
+_OBJ_TAIL_RE = re.compile(rb" 0 obj\s*<<")
+_PAGE_TYPE_RE = re.compile(rb"/Type\s*/Page(?![s\w])")
+
+
+def _obj_header(data: bytes, pos: int) -> tuple[int, int, int] | None:
+    """`(start, digits_end, end)` of the first `rb"(\\d+) 0 obj\\s*<<"` match at or after
+    `pos`. The pattern itself restarts its greedy `\\d+` at every digit, which is quadratic in
+    a long digit run; a Kooste stream holds runs of 190 000 digits. Finding the tail first
+    (by `bytes.find`, then the regex to confirm) after a digit at or after `pos`, and walking
+    back to the run's first digit, but not before `pos`, gives the same leftmost match."""
+    at = pos + 1
+    while True:
+        at = data.find(b" 0 obj", at)
+        if at < 0:
+            return None
+        if 48 <= data[at - 1] <= 57 and (tail := _OBJ_TAIL_RE.match(data, at)):  # bytes `\d` is ASCII 0-9
+            break
+        at += 1
+    start = tail.start() - 1
+    while start > pos and 48 <= data[start - 1] <= 57:  # bytes `\d` is ASCII 0-9
+        start -= 1
+    return start, tail.start(), tail.end()
+
+
+def _page_objects(data: bytes) -> list[bytes]:
+    """Object numbers of the page objects, as
+    `re.findall(rb"(\\d+) 0 obj\\s*<<(?:(?!endobj).)*?/Type\\s*/Page(?![s\\w])", data, re.S)`
+    returns them, without that pattern's quadratic cost on long digit runs and its per-byte
+    lookahead across every stream.
+
+    A match at a header needs `/Type /Page` before the object's first `endobj`. The search
+    reads two bytes past that `endobj` so the trailing lookahead sees what the full pattern
+    sees ("/Pag" + "endobj" is no match). A header that fails fails for every start inside
+    its digit run too, so the next try begins after the header."""
+    pages: list[bytes] = []
+    pos = 0
+    while header := _obj_header(data, pos):
+        start, digits_end, body = header
+        end = data.find(b"endobj", body)
+        end = len(data) if end < 0 else end
+        page = _PAGE_TYPE_RE.search(data, body, end + 2)
+        if page and page.start() < end:
+            pages.append(data[start:digits_end])
+            pos = page.end()
+        else:
+            pos = body
+    return pages
+
+
 def prefix_pdf(data: bytes) -> bytes:
     """A readable PDF from the opening bytes of a larger one: the complete objects, a page
     tree over every page object among them, and a catalog. `pdftotext` rebuilds the xref."""
     data = data[: data.rfind(b"endobj") + len(b"endobj")] if b"endobj" in data else b""
-    pages = re.findall(rb"(\d+) 0 obj\s*<<(?:(?!endobj).)*?/Type\s*/Page(?![s\w])", data, re.S)
+    pages = _page_objects(data)
     kids = b" ".join(p + b" 0 R" for p in pages)
     return data + (
         b"\n999998 0 obj <</Type/Pages/Kids[" + kids + b"]/Count " + str(len(pages)).encode()
