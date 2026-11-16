@@ -867,10 +867,13 @@ def parse_initiative(text: str, title: str) -> dict | None:
 # A dissent is a signed, directional statement — the filer is on record against the decision —
 # which makes it the same class of evidence as an initiative, and unlike a vote it needs no
 # äänestysjärjestys to interpret.
-_DISSENT_RE = re.compile(
-    r"([^.]{0,220}?)\s*(?:jätti|jättivät|jättänyt)\s+(?:päätöksestä\s+)?eriäv\w+\s+mielipite\w+",
-    re.I,
-)
+_DISSENT_CLAUSE = r"(?:jätti|jättivät|jättänyt)\s+(?:päätöksestä\s+)?eriäv\w+\s+mielipite\w+"
+_DISSENT_RE = re.compile(rf"([^.]{{0,220}}?)\s*{_DISSENT_CLAUSE}", re.I)
+# The clause alone, as a prefilter. `_DISSENT_RE` tries its lazy 220-char window at every
+# position, so a long text costs ~220 steps per character even when it holds no dissent; a
+# KTweb item is a whole PDF. Every `_DISSENT_RE` match ends in a clause match, so a text the
+# clause does not match has no dissent, and skipping it changes no result.
+_DISSENT_CLAUSE_RE = re.compile(_DISSENT_CLAUSE, re.I)
 
 
 # Role words that precede a filer's name. A two-capitalised-words match would otherwise swallow
@@ -904,7 +907,9 @@ def parse_dissents(text: str | None) -> list[dict]:
     reliably say which name carries which label.
     """
     out = []
-    for m in _DISSENT_RE.finditer(text or ""):
+    if not text or not _DISSENT_CLAUSE_RE.search(text):
+        return out
+    for m in _DISSENT_RE.finditer(text):
         window = re.sub(r"\s+", " ", m.group(1)).strip()
         if not window:
             continue
