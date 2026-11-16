@@ -26,3 +26,13 @@ terms:
 # The report also prints each voter's party (`votes[].recorded_parties`), which is the
 # record's own statement and the first thing to check an override against.
 roster_overrides: {}
+
+# Corrections for surnames the inline roll calls misspell, applied only to a name the
+# meeting's own participant list lacks (`prosevotes.resolve_surnames`).
+surname_aliases:
+  # Kaupunginhallitus writes Faysal Abdi by his first name: 13.1.2025 (3066566), 17.6.2024
+  # (2961895), Konsernijaosto 11.10.2021 (2325135). The participant lists have Abdi Faysal and
+  # no Faysal surname.
+  "Faysal": "Abdi"
+  # Kaupunginhallitus 17.6.2024 (2961895): "Vir kamäki", a line-break split of Virkamäki.
+  "Vir kamäki": "Virkamäki"
