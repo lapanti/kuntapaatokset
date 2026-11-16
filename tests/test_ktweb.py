@@ -186,6 +186,40 @@ class MeetingPageTest(unittest.TestCase):
         self.assertEqual(ktweb.cover_docid(self.PAGE), "1")
         self.assertIsNone(ktweb.cover_docid(self.PAGE.replace("Pöytäkirjan kansilehti", "Kooste")))
 
+    KOOSTE_PAGE = """\
+<caption colspan="3"> Kokouksen tiedot: Konsernijaosto Konsernijaosto, Pöytäkirja 4.3.2024 13:00 </caption>
+<tr class="data1"><td class="data" colspan="3">Kooste (PDF) » <a href="/ktwebscr/fileshow?doctype=3&docid=777">Konsernijaosto pöytäkirja 04.03.2024 13:00 (J)</a></td></tr>
+<tr class="data0"><td class="data" >1</td><td class="data" ><a  href="/ktwebscr/fileshow?doctype=3&docid=12">Kokouksen laillisuus</a></td><td class="data" >-</td></tr>
+"""
+
+    def test_participants_fall_back_to_the_kooste_prefix(self):
+        from unittest import mock
+
+        from kuntapaatokset.http import prefix_key
+
+        self.assertEqual(ktweb.kooste_docid(self.KOOSTE_PAGE), "777")
+        meeting = {"id": "9", "url": "agenda"}
+        url = ktweb.file_url(MUNI, "777")
+        small, large = (prefix_key(url, n) for n in ktweb.KOOSTE_PREFIXES)
+        engine = ktweb.Engine()
+        read_text = {"agenda": self.KOOSTE_PAGE}.get
+        # Neither prefix cached: unknown, not empty.
+        self.assertIsNone(engine.participants(MUNI, meeting, read_text, {}.get))
+        # The small prefix lacks the table and the large one has it.
+        texts = {b"small": "Sisällysluettelo", b"large": LAUTAKUNTA_COVER}
+        with mock.patch.object(ktweb, "kooste_text", lambda data: texts[data]):
+            rows = engine.participants(MUNI, meeting, read_text, {small: b"small", large: b"large"}.get)
+            self.assertEqual(rows[0], ("Kähärä Sirkka-Liisa", "puheenjohtaja"))
+            self.assertEqual(engine.participants(MUNI, meeting, read_text, {small: b"small"}.get), [])
+
+    def test_prefix_pdf_keeps_complete_objects_and_adds_a_page_tree(self):
+        data = (b"%PDF-1.6\n1 0 obj <</Type /Page/Contents 2 0 R>> endobj\n"
+                b"2 0 obj <</Length 3>> stream\nabc\nendstream endobj\n3 0 obj <</Type /Pa")
+        pdf = ktweb.prefix_pdf(data)
+        self.assertNotIn(b"3 0 obj", pdf)
+        self.assertIn(b"/Kids[1 0 R]/Count 1", pdf)
+        self.assertIn(b"/Type/Catalog", pdf)
+
 
 # `pdftotext -layout` of a lautakunta kansilehti (Kaupunkiympäristölautakunta 6.10.2026),
 # shortened: presence notes that wrap, an absent member, deputies present in the right
@@ -401,6 +435,25 @@ Abdi Faysal                                          X      Koskelin Kia
         self.assertEqual(vote["jaa"], ["Orpana", "Hakala", "Friman"])
         self.assertEqual(vote["ei"], ["Ibrahim", "Letto"])
         self.assertEqual(vote["named_by"], "surname")
+
+    def test_named_sides_carry_their_own_direction(self):
+        # Tarkastuslautakunta 9.4.2025.
+        text = (
+            "Juha Järä teki muutosesityksen. Äänestysesitys hyväksyttiin. Pohjaesitys sai 3 ääntä "
+            "(Kaimio, Weckman, Friman) ja muutosesitys 2 ääntä (Ahokas, Järä). Puheenjohtaja "
+            "totesi pohjaesityksen tulleen hyväksytyksi.\n\nPäätös:\nHyväksyttiin esitys."
+        )
+        p = ktweb.parse_item(text, {"date": "2025-04-09"}, [])
+        (vote,) = p["votes"]
+        self.assertEqual((vote["jaa"], vote["ei"], vote["totals"]),
+                         (["Kaimio", "Weckman", "Friman"], ["Ahokas", "Järä"], {"jaa": 3, "ei": 2, "tyhja": 0}))
+        self.assertTrue(vote["sides_named"])
+        self.assertNotIn("direction", vote)  # moved to the positional `directions`
+        (d,) = p["directions"]
+        self.assertEqual((d["jaa_label"], d["ei_label"], d["winner"], d["source"]),
+                         ("Pohjaesitys", "muutosesitys", "jaa", "named_sides"))
+        self.assertEqual((d["jaa_kind"], d["ei_kind"]), ("pohjaehdotus", "vastaehdotus"))
+        self.assertIn("Pohjaesitys sai 3 ääntä", d["evidence"])
 
     def test_count_only_tally_is_not_a_surname_vote(self):
         (vote,) = ktweb.parse_inline_votes("annettiin 53 jaa-ääntä, 12 ei-ääntä ja yksi tyhjä-ääni")

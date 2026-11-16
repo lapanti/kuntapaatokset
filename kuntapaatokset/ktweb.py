@@ -35,11 +35,13 @@ from __future__ import annotations
 
 import html
 import re
+import subprocess
 from datetime import date
 from urllib.parse import urlencode
 
 from . import parse as dynasty
 from .config import Municipality
+from .http import prefix_key
 from .votepdf import pdf_text
 
 # --- URLs ---------------------------------------------------------------------------------
@@ -333,6 +335,14 @@ _INLINE_VOTE_LABEL_FIRST_RE = re.compile(
     rf"(?:{_SEP}tyhj\w*(?:\s*-?\s*ään\w*)?(?:\s+annettiin)?\s+{_COUNT}{_VOTERS})?",
     re.I,
 )
+# The sides named instead of JAA/EI, Tarkastuslautakunta 9.4.2025: "Pohjaesitys sai 9 ääntä
+# (Kaimio, …) ja muutosesitys 3 ääntä (Ahokas, …)". The minutes define the two sides by name, so
+# the round is stored with the first side as JAA and a `direction` quoting the sentence.
+_NAMED_SIDES_RE = re.compile(
+    rf"(?P<a>Pohja(?:esitys|ehdotus))\s+sai\s+{_COUNT}\s+ään\w*{_VOTERS}{_SEP}"
+    rf"(?P<b>(?:[\wåäö-]+\s+){{0,3}}?(?:muutos|vasta)(?:esitys|ehdotus))(?:\s+sai)?\s+{_COUNT}\s+ään\w*{_VOTERS}",
+    re.I,
+)
 
 
 def _count(word: str) -> int:
@@ -358,10 +368,14 @@ def parse_inline_votes(text: str) -> list[dict]:
     (`parse_participants`) where one exists."""
     votes = []
     matches = sorted(
-        [*_INLINE_VOTE_RE.finditer(text), *_INLINE_VOTE_LABEL_FIRST_RE.finditer(text)],
+        [*_INLINE_VOTE_RE.finditer(text), *_INLINE_VOTE_LABEL_FIRST_RE.finditer(text),
+         *_NAMED_SIDES_RE.finditer(text)],
         key=lambda m: m.start(),
     )
     for m in matches:
+        if m.re is _NAMED_SIDES_RE:
+            votes.append(_named_sides_vote(m))
+            continue
         jaa_n, jaa_names, ei_n, ei_names, tyhja_n, tyhja_names = m.groups()
         vote = {
             "jaa": _names(jaa_names),
@@ -377,6 +391,30 @@ def parse_inline_votes(text: str) -> list[dict]:
             vote["named_by"] = "surname"
         votes.append(vote)
     return votes
+
+
+def _named_sides_vote(m: re.Match) -> dict:
+    a_label, a_n, a_names, b_label, b_n, b_names = m.groups()
+    a, b = _count(a_n), _count(b_n)
+    vote = {
+        "jaa": _names(a_names),
+        "ei": _names(b_names),
+        "tyhja": [],
+        "totals": {"jaa": a, "ei": b, "tyhja": 0},
+        # JAA/EI here is storage only: the minutes name the sides, quoted in `direction`.
+        "sides_named": True,
+        "direction": {
+            "jaa_label": a_label, "ei_label": b_label,
+            "jaa_kind": dynasty._side_kind(a_label), "ei_kind": dynasty._side_kind(b_label),
+            "kind": "substantive", "rationale": None,
+            "winner": None if a == b else ("jaa" if a > b else "ei"),
+            "source": "named_sides",
+            "evidence": re.sub(r"\s+", " ", m.group(0)).strip(),
+        },
+    }
+    if vote["jaa"] or vote["ei"]:
+        vote["named_by"] = "surname"
+    return vote
 
 
 def _stage_headers(text: str) -> list[re.Match]:
@@ -431,12 +469,18 @@ def parse_item(text: str, meeting: dict, attachments: list[dict] | None) -> dict
         sections["selostus"] = background
     votes = parse_inline_votes(own) or dynasty.parse_votes(own)
     kasittely = sections.get("kasittely")
+    directions = list(dynasty.parse_directions(own, votes, kasittely))
+    # A round whose sentence names its sides carries its own direction (`_named_sides_vote`).
+    for index, vote in enumerate(votes):
+        if vote.get("sides_named"):
+            directions += [None] * (index + 1 - len(directions))
+            directions[index] = vote.pop("direction")
     return {
         "title": None,
         "decision": sections.get("paatos"),
         "sections": sections,
         "votes": votes,
-        "directions": dynasty.parse_directions(own, votes, kasittely),
+        "directions": directions,
         "proposals": dynasty.parse_proposals(kasittely),
         "attachments": attachments,
         "lang": "sv" if swedish and "Päätös" not in own else "fi",
@@ -462,6 +506,7 @@ _COVER_ROW_RE = re.compile(
     r'fileshow\?doctype=3&(?:amp;)?docid=(\d+)[^"]*"[^>]*>\s*Pöytäkirjan kansilehti\s*<', re.I
 )
 _PARTICIPANTS_START_RE = re.compile(r"^\s*Osallistujat\b")
+_HAS_PARTICIPANTS_RE = re.compile(r"^\s*Osallistujat\b", re.M)
 _PARTICIPANTS_END_RE = re.compile(
     r"^\s*(?:Kokouksen laillisuus|Allekirjoitukset|Käsitellyt asiat|Pöytäkirjan tarkastus)\b"
 )
@@ -495,6 +540,44 @@ def cover_docid(agenda_page: str) -> str | None:
     """The kansilehti's docid on a meeting's agenda page, or None when it has none."""
     m = _COVER_ROW_RE.search(agenda_page)
     return m.group(1) if m else None
+
+
+# Before 2026 the same table opens the "Kooste (PDF)": a table of contents, then the cover page,
+# then every item and attachment. The portal answers no Range request and the file is not
+# linearised, so the crawl reads a prefix of the stream, and `prefix_pdf` rebuilds a PDF from
+# the complete objects in it plus a page tree of its own.
+_KOOSTE_RE = re.compile(
+    r'Kooste \(PDF\)\s*»\s*<a\s+href="[^"]*fileshow\?doctype=3&(?:amp;)?docid=(\d+)', re.I
+)
+KOOSTE_PREFIXES = (2_097_152, 8_388_608)  # bytes; the larger one only when the first lacks it
+_KOOSTE_PAGES = 8
+
+
+def kooste_docid(agenda_page: str) -> str | None:
+    m = _KOOSTE_RE.search(agenda_page)
+    return m.group(1) if m else None
+
+
+def prefix_pdf(data: bytes) -> bytes:
+    """A readable PDF from the opening bytes of a larger one: the complete objects, a page
+    tree over every page object among them, and a catalog. `pdftotext` rebuilds the xref."""
+    data = data[: data.rfind(b"endobj") + len(b"endobj")] if b"endobj" in data else b""
+    pages = re.findall(rb"(\d+) 0 obj\s*<<(?:(?!endobj).)*?/Type\s*/Page(?![s\w])", data, re.S)
+    kids = b" ".join(p + b" 0 R" for p in pages)
+    return data + (
+        b"\n999998 0 obj <</Type/Pages/Kids[" + kids + b"]/Count " + str(len(pages)).encode()
+        + b">> endobj\n999999 0 obj <</Type/Catalog/Pages 999998 0 R>> endobj\n"
+        b"trailer <</Root 999999 0 R/Size 1000000>>\n%%EOF\n"
+    )
+
+
+def kooste_text(data: bytes) -> str:
+    """The opening pages of a Kooste prefix as layout text; "" when nothing is readable."""
+    pdf = prefix_pdf(data)
+    proc = subprocess.run(
+        ["pdftotext", "-layout", "-l", str(_KOOSTE_PAGES), "-", "-"], input=pdf, capture_output=True
+    )
+    return proc.stdout.decode("utf-8", errors="replace").replace("\f", "\n")
 
 
 def _column_role(header: str) -> str:
@@ -600,8 +683,13 @@ class Engine:
         meeting["url"] = url
         # Fetched now so `participants`, which reads the cache only, finds it.
         cover = cover_docid(page)
+        kooste = kooste_docid(page)
         if cover:
             fetcher.get_bytes(file_url(muni, cover))
+        elif kooste:
+            for nbytes in KOOSTE_PREFIXES:
+                if _HAS_PARTICIPANTS_RE.search(kooste_text(fetcher.get_prefix(file_url(muni, kooste), nbytes))):
+                    break
         return meeting
 
     def meeting_body(self, meeting: dict) -> str | None:
@@ -613,16 +701,30 @@ class Engine:
     def participants(
         self, muni: Municipality, meeting: dict, read_text, read_bytes=None
     ) -> list[tuple[str, str]] | None:
-        """The kansilehti's present rows; `[]` for a meeting without a kansilehti (before
-        2026), None when the agenda page or the kansilehti is not in the cache."""
+        """The present rows of the kansilehti, or before 2026 of the Kooste's cover page; `[]`
+        for a meeting with neither, None when the agenda page or the PDF is not in the cache."""
         page = read_text(meeting.get("url") or script_url(muni, "pk_asil_tweb.htm", bid=meeting["id"]))
         if page is None:
             return None
-        cover = cover_docid(html.unescape(page))
-        if cover is None:
+        page = html.unescape(page)
+        cover, kooste = cover_docid(page), kooste_docid(page)
+        if read_bytes is None:
+            return None if (cover or kooste) else []
+        if cover:
+            data = read_bytes(file_url(muni, cover))
+            return None if data is None else parse_participants(item_text(data))
+        if not kooste:
             return []
-        data = read_bytes(file_url(muni, cover)) if read_bytes else None
-        return None if data is None else parse_participants(item_text(data))
+        missing = True
+        for nbytes in KOOSTE_PREFIXES:
+            data = read_bytes(prefix_key(file_url(muni, kooste), nbytes))
+            if data is None:
+                continue
+            missing = False
+            rows = parse_participants(kooste_text(data))
+            if rows:
+                return rows
+        return None if missing else []
 
     def item_url(self, muni: Municipality, item: dict) -> str:
         return file_url(muni, item["id"])
