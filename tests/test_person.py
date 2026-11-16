@@ -273,6 +273,15 @@ class VotesTest(PersonFixture):
         self.assertEqual(person._percentile(0.5, [0.2, 0.5, 0.9, 1.0]), 37.5)
         self.assertIsNone(person._percentile(None, [1.0]))
 
+    def test_unresolved_surname_is_not_a_pool_member(self):
+        # Five rounds naming a bare "Paljas" that no participant list resolved.
+        r25 = Roster(ROSTER_2025)
+        rounds = [_vote(r25, jaa=["Muu Matti", "Paljas"], ei=["Neljäs Nelli"], direction=_direction(),
+                        named_by="surname", unresolved=["Paljas"]) for _ in range(5)]
+        _write(self.data / "testi", "meetings/kunnanvaltuusto/M8.json",
+               _meeting("M8", "Kunnanvaltuusto", "2025-12-01", [_item("M8", 1, "Pelkät sukunimet", votes=rounds)]))
+        self.assertEqual(self.build(name="Lavanti Lauri")["summary"]["benchmark"]["pool_n"], 6)
+
 
 class ProposalsTest(PersonFixture):
     def test_outcomes_read_from_the_handling_text_and_rounds(self):

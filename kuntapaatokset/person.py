@@ -585,9 +585,13 @@ def build(
                 winner = _winner(vote)
                 suspect = bool(vote.get("suspect"))
                 # The percentile pool: every voter of the round, through the same judgement.
+                # A surname left `unresolved` is not a person, so it is not a pool member.
                 if roster and not suspect:
+                    unresolved = set(vote.get("unresolved") or [])
                     for outcome in ("jaa", "ei", "tyhja"):
                         for voter, (party, _how) in zip(vote.get(outcome, []), roster.attributed(vote, outcome)):
+                            if voter in unresolved:
+                                continue
                             judged = _judge(outcome.upper().replace("TYHJA", "TYHJÄ"), norm_party(party) if party else None, groups, winner)
                             pool[roster.key(voter) or normalize(voter)].add(judged)
                 if not written:
