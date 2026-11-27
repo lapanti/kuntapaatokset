@@ -9,6 +9,7 @@ shared, so every engine writes the same record.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -35,7 +36,9 @@ from .parse import (
 from .roster import Roster
 from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text, report_meeting_date
 
-DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
+# Where the record is read from and written to: `$KUNTAPAATOKSET_DATA` when set (a dataset kept
+# in another repository or volume), else `data/` in this checkout.
+DATA_ROOT = Path(os.environ.get("KUNTAPAATOKSET_DATA") or Path(__file__).resolve().parent.parent / "data")
 
 
 class OncloudosEngine:
