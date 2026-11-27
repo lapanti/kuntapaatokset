@@ -1,8 +1,8 @@
 """Issue/topic scaffold for the "what each party drives" report.
 
 This is a *deterministic scaffold only*. It computes what can be had without judgment and marks it
-as such; the directional reading ("what did JAA mean here?") is left to the agent following the
-`issues-report` skill, because JAA/EI is framing-dependent (pohjaehdotus vs vastaehdotus) and a raw
+as such; the directional reading ("what did JAA mean here?") is left to whoever writes a report
+on top of it, from `votes[].direction` and the minutes, because JAA/EI is framing-dependent (pohjaehdotus vs vastaehdotus) and a raw
 vote is never "for"/"against" in itself.
 
 Two things this module produces, both framing-independent:
@@ -208,7 +208,7 @@ def render_worksheet(scaffold: dict) -> str:
         "> **Koneen ehdottamat aihetunnisteet.** Jokainen `theme` on avainsanapohjainen ehdotus "
         "otsikosta + päätöstekstistä (ensimmäinen osuma voittaa) ja vaatii tarkistuksen. Suunta "
         "(mitä JAA/EI tarkoitti) EI ole tässä — se luetaan pöytäkirjasta erikseen. Tämä tiedosto on "
-        "`issues-report`-taidon työpohja, ei julkaistava raportti.\n"
+        "raportin työpohja, ei julkaistava raportti.\n"
     )
     if rng:
         L.append(f"Kattavuus: {rng[0]}–{rng[1]}, {scaffold['roll_call_votes']} nimenhuutoäänestystä "

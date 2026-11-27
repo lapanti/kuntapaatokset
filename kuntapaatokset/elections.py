@@ -59,9 +59,10 @@ def is_county_election(election_id: str) -> bool:
 
 
 def candidate_id(election_id: str, area_code: str, number: int) -> str:
-    """The person-level join key `an external dataset` uses for one candidacy:
-    `kunta-2025:257:2`, `alue-2022:03:100`. Area code as the file writes it (3 digits for a
-    municipality, 2 for a county), candidate number unpadded."""
+    """The candidacy key, built from the vaalit.fi candidate file's own fields:
+    `{kunta|alue}-{year}:{area code}:{candidate number}`, e.g. `kunta-2025:257:2`,
+    `alue-2022:03:100`. Area code as the file writes it (3 digits for a municipality, 2 for a
+    county), candidate number unpadded. Stable for as long as the published results are."""
     kind = "alue" if is_county_election(election_id) else "kunta"
     year = election_id.split("-", 1)[1]
     return f"{kind}-{year}:{str(area_code).strip()}:{int(number)}"
@@ -126,7 +127,7 @@ def roster_from_rows(rows: list[tuple]) -> dict[str, str]:
 
 def build_candidates(fetcher: Fetcher, election_id: str, area_code: str) -> dict[str, list[dict]]:
     """Return {"Sukunimi Etunimi": [{"party", "number", "id"}, …]} for one municipality or
-    county: the roster plus each candidacy's number and `an external dataset` id.
+    county: the roster plus each candidacy's number and `candidate_id`.
 
     A list, because two candidates can share a name; a consumer must treat more than one
     entry as ambiguous rather than pick one.

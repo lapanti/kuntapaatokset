@@ -30,7 +30,7 @@ roster_overrides:
   # The minutes write "Hanna Holmberg"; the candidate files have "Holmberg-Soto Hanna", rkp.
   "Hanna Holmberg": rkp
 
-# The candidate-file spelling of each overridden name, for `persons` (vaalikone join).
+# The candidate-file spelling of each overridden name, for `persons` (candidacy id).
 candidate_aliases:
   "Sirpa Siru Kauppinen": "Kauppinen Siru"
   "Sirpa Kauppinen": "Kauppinen Siru"

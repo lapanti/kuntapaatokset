@@ -1,10 +1,11 @@
 """The person-level join table: every voter in the record, linked to their vaalit.fi candidacy.
 
-`an external dataset` holds what each candidate *said* (vaalikone answers, keyed by
-`candidates.result_id` = `election_results.id`, e.g. `kunta-2025:257:2`). This repo holds how
-they *voted*. `persons` writes `data/<muni>/persons.json`: one row per distinct voter name per
-council term, with the candidacy ids that name resolves to and **how** it resolved, so the join
-never has to re-derive or guess it.
+Roll calls name voters as written ("Lavanti Lauri" in one round, "Lauri Lavanti" in another);
+the candidacy id (`elections.candidate_id`, e.g. `kunta-2025:257:2`) names a person across
+spellings and terms, and joins this record to anything else keyed by the vaalit.fi candidacy.
+`persons` writes `data/<muni>/persons.json`: one row per distinct voter name per council term,
+with the candidacy ids that name resolves to and **how** it resolved, so a join never has to
+re-derive or guess it.
 
 `match` mirrors the precedence `crawl.load_rosters` attributes party with:
 
@@ -130,7 +131,7 @@ def build(muni: Municipality) -> dict:
     return {
         "_meta": {
             "municipality": muni.slug,
-            "join_key": "candidates[0].id = an external dataset election_results.id",
+            "join_key": "candidates[0].id = vaalit.fi candidacy {kunta|alue}-{year}:{area}:{number}",
             "counts": dict(sorted(counts.items())),
             "caller_must": (
                 "Join only rows with joinable true: exactly one candidacy with an id. An "

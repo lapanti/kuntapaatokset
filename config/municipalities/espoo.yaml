@@ -31,7 +31,7 @@ roster_overrides:
   # spelling. Their party is not in the record this repo reads, so they stay `tuntematon`.
 
 # The candidate-file spelling of each overridden name, so `persons` can link the voter to their
-# candidacy (vaalikone answers). Linked only to a candidacy of the override's party.
+# candidacy id. Linked only to a candidacy of the override's party.
 candidate_aliases:
   "Kauste Mika": "Kauste Mikki"
   "Shafie Omar": "Adam Omar Shafie"
