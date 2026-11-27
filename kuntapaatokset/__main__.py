@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, person, poles, query, show
+from . import config, person, query, show
 from .analysis import write_report
 from .crawl import (
     crawl_bodies,
@@ -71,7 +71,6 @@ def main(argv: list[str] | None = None) -> int:
     query.add_parser(sub, common)
     person.add_parser(sub, common)
     show.add_parsers(sub, common)
-    poles.add_parser(sub, common)
 
     args = parser.parse_args(argv)
     muni = config.load(args.municipality)
@@ -81,9 +80,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "query":
         return query.run(muni, args)  # offline: reads data/ only
-
-    if args.command == "poles":
-        return poles.run(muni, args)  # offline: reads data/ and config/ only
 
     if args.command == "person":
         return person.run(muni, args)  # offline: data/ plus the cache, read-only
