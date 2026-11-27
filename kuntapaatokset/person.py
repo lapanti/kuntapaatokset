@@ -24,8 +24,7 @@ What is computed and what is not:
 - `votes` keeps the honesty rule of the whole repo: `his_side` is the raw JAA/EI/TYHJÄ and means
   nothing by itself; `direction` (or null) is what the round's äänestysjärjestys said the sides
   meant. `with_group` and `with_winner` are framing-independent (same side as the own group's
-  majority, same side as the winner). `pole` comes from `placed-votes.json` when that file
-  exists (the words-vs-actions branch), else null.
+  majority, same side as the winner).
 - `proposals[].outcome` is read from the handling text after the proposal: "… hyväksyttiin /
   kannatettiin yksimielisesti" → `adopted_unanimously`, "raukesi" → `lapsed`, a round whose
   order sentence names the person's proposal → `won_vote` / `lost_vote`, else `unknown`.
@@ -86,7 +85,6 @@ CALLER_MUST = [
     " minutes list no absentees, so no attendance rate exists.",
     "participated[] records shared responsibility for decisions taken while present, not what"
     " the person argued; consensus means no roll call was minuted.",
-    "pole rows carry pole_status: use reviewed rows for claims, draft rows are agent judgements.",
     "Quote the url of any row you publish.",
 ]
 
@@ -328,42 +326,6 @@ def _judge(side: str | None, party: str | None, groups: dict, winner: str | None
     return {"with_group": with_group, "with_winner": with_winner, "solo": solo}
 
 
-def _load_poles(muni: Municipality) -> tuple[dict[tuple[str, int], list[dict]], dict | None]:
-    """`placed-votes.json` rows keyed by (item, round), or `({}, None)` when the file is absent
-    (the pole ledger lives on another branch)."""
-    path = crawl.DATA_ROOT / muni.slug / "placed-votes.json"
-    if not path.exists():
-        return {}, None
-    data = json.loads(path.read_text(encoding="utf-8"))
-    by_round: dict[tuple[str, int], list[dict]] = defaultdict(list)
-    for row in data.get("votes") or []:
-        by_round[(row["item"], int(row["round"]))].append(row)
-    status = defaultdict(int)
-    for row in data.get("votes") or []:
-        status[row.get("pole_status") or "unknown"] += 1
-    return by_round, {"path": str(path.relative_to(crawl.DATA_ROOT.parent)), "ledger_status": (data.get("_meta") or {}).get("ledger_status"), "rows": dict(status)}
-
-
-def _poles_for(by_round, item_id: str, index: int, name: str, side: str | None) -> list[dict] | None:
-    rows = by_round.get((item_id, index))
-    if not rows:
-        return None
-    out = []
-    for row in rows:
-        voter = next((v for v in row.get("voters") or [] if v.get("name") == name), None)
-        if voter:
-            pole = voter.get("pole")
-        elif side == "JAA":
-            pole = row.get("jaa_pole")
-        elif side == "EI":
-            pole = {"pro": "anti", "anti": "pro"}.get(row.get("jaa_pole"))
-        else:
-            pole = None
-        out.append({"topic": row.get("topic"), "topic_pro": row.get("topic_pro"), "pole": pole,
-                    "jaa_pole": row.get("jaa_pole"), "pole_status": row.get("pole_status")})
-    return out or None
-
-
 def _sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?])\s+", text) if s]
 
@@ -509,7 +471,6 @@ def build(
 
     meetings = _meetings(muni)
     present, attendance = _attendance(muni, meetings, keys, cache_dir)
-    poles_by_round, poles_meta = _load_poles(muni)
     person_bodies_pre = _person_bodies(muni, meetings, present, keys) if provisional else set()
     provisional_meetings: list[dict] = []
 
@@ -613,7 +574,6 @@ def build(
                     "with_group": judged["with_group"],
                     "with_winner": judged["with_winner"],
                     "solo": judged["solo"],
-                    "pole": _poles_for(poles_by_round, item["id"], index, written, side),
                     "suspect": suspect,
                     "named_by": vote.get("named_by") or "full_name",
                     "unresolved": vote.get("unresolved") or [],
@@ -626,9 +586,8 @@ def build(
             # an agenda only its own text naming the person in a roll call or a proposal.
             attended = bool(role) if is_minutes else (is_provisional and named_in_meeting)
             if attended:
-                placements = [p for r in own_rounds if r["pole"] for p in r["pole"]]
                 participated.append({**base, "decided_by": "vote" if item_votes else "consensus",
-                                     "voted": bool(own_rounds), "pole": placements or None,
+                                     "voted": bool(own_rounds),
                                      **({**flag, "presence_from": "named_in_meeting"} if is_provisional else {})})
 
             if is_minutes or is_provisional:
@@ -758,8 +717,6 @@ def build(
         dq.append({"code": "rounds_outside_identity_terms", "ids": outside_terms,
                    "detail": "the written name voted in a term none of the query's candidacy ids covers;"
                              " pass that term's --result-id to include them"})
-    if poles_meta is None:
-        dq.append({"code": "poles_absent", "detail": "data/<muni>/placed-votes.json not found; every pole is null"})
     if excluded:
         dq.append({"code": "excluded_meetings", "meetings": excluded,
                    "detail": "roll calls outside the record: an Esityslista doctype or a pre-term date; "
@@ -778,7 +735,6 @@ def build(
             "terms": terms,
             "data": {"meetings": len(meetings), "poytakirja": n_poytakirja, "in_term": n_in_term},
             "attendance": attendance,
-            "poles": poles_meta,
             "provisional": {
                 "enabled": provisional,
                 "meetings": provisional_meetings,
@@ -800,7 +756,6 @@ def build(
                 "with_winner": "same side as winning_side: direction.winner where stated, else the larger count",
                 "solo": "against the own group's majority and the only group member on that side",
                 "percentile": "share of the pool at or below the value, ties half, 0-100",
-                "pole": "null without placed-votes.json or a placement; else one row per topic",
                 "provisional": "the row comes from an Esityslista (unchecked draft minutes); absent otherwise",
             },
             "caller_must": CALLER_MUST,

@@ -1,6 +1,6 @@
 """The `person` command over a temporary data dir and cache: identity join by candidacy id,
 presence from the Osallistujat tables, roll-call judgements, proposal outcomes, initiatives by
-reference, dissents, mentions, poles, the percentile summary and the dq log."""
+reference, dissents, mentions, the percentile summary and the dq log."""
 
 import contextlib
 import io
@@ -77,7 +77,7 @@ def _persons_row(name, term, cid, votes) -> dict:
             "ambiguous": False, "joinable": True, "votes": votes, "bodies": ["kunnanvaltuusto"]}
 
 
-def build_fixture(root: Path, cache: Path, *, poles: bool = False) -> None:
+def build_fixture(root: Path, cache: Path) -> None:
     data = root / "testi"
     _write(data, "roster-KV-2025.json", ROSTER_2025)
     _write(data, "roster-KV-2021.json", ROSTER_2021)
@@ -156,24 +156,15 @@ def build_fixture(root: Path, cache: Path, *, poles: bool = False) -> None:
     cache_path(cache, m4["url"]).write_text(PARTICIPANTS_PAGE.format(name="Lavanti Lauri", role="varajäsen"), encoding="utf-8")
     cache_path(cache, m2["url"]).write_text("<html><body>no table</body></html>", encoding="utf-8")
     # M5's page is not cached: unknown attendance, never fetched.
-    if poles:
-        _write(data, "placed-votes.json", {"_meta": {"ledger_status": "draft"}, "votes": [
-            {"item": "M1-1", "round": 1, "topic": "luonto", "topic_pro": "suojelu", "jaa_pole": "anti",
-             "pole_status": "reviewed", "voters": [{"name": "Lavanti Lauri", "cast": "JAA", "pole": "anti"}]},
-            {"item": "M1-1", "round": 2, "topic": "koulutus", "topic_pro": "lisää rahaa", "jaa_pole": "pro",
-             "pole_status": "draft", "voters": []},
-        ]})
 
 
 class PersonFixture(unittest.TestCase):
-    poles = False
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.data = root / "data"
         self.cache = root / "cache"
-        build_fixture(self.data, self.cache, poles=self.poles)
+        build_fixture(self.data, self.cache)
         self.patch = patch.object(crawl, "DATA_ROOT", self.data)
         self.patch.start()
         self.muni = _muni()
@@ -256,7 +247,6 @@ class VotesTest(PersonFixture):
         self.assertEqual(v["M5-1-v1"]["winning_side"], "EI")  # the stated winner, not the count
         self.assertEqual((v["M4-1-v1"]["term"], v["M4-1-v1"]["named_by"], v["M4-1-v1"]["unresolved"]),
                          ("KV-2021", "surname", ["Tuntematon"]))
-        self.assertTrue(all(r["pole"] is None for r in rec["votes"]))
         self.assertNotIn("M3-1-v1", v)
 
     def test_summary_rates_and_percentiles(self):
@@ -352,21 +342,6 @@ class PatternTest(unittest.TestCase):
         self.assertTrue(surname_re.search("(Pekkarniemi, Lavanti, Lahti)"))
 
 
-class PolesTest(PersonFixture):
-    poles = True
-
-    def test_poles_from_the_ledger_when_present(self):
-        rec = self.build(name="Lavanti Lauri")
-        v = {r["id"]: r for r in rec["votes"]}
-        self.assertEqual(v["M1-1-v1"]["pole"], [{"topic": "luonto", "topic_pro": "suojelu", "pole": "anti", "jaa_pole": "anti", "pole_status": "reviewed"}])
-        # Round 2: he voted EI, the ledger lists no voters, so his pole is the opposite of jaa_pole.
-        self.assertEqual(v["M1-1-v2"]["pole"][0]["pole"], "anti")
-        self.assertIsNone(v["M1-1-v3"]["pole"])
-        self.assertEqual(rec["_meta"]["poles"]["rows"], {"reviewed": 1, "draft": 1})
-        self.assertNotIn("poles_absent", [d["code"] for d in rec["dq"]])
-        self.assertEqual(next(p for p in rec["participated"] if p["item"] == "M1-1")["pole"][0]["topic"], "luonto")
-
-
 class ProvisionalTest(PersonFixture):
     def test_default_output_carries_no_provisional_rows(self):
         rec = self.build(name="Lavanti Lauri")
@@ -398,10 +373,9 @@ class ProvisionalTest(PersonFixture):
 
 
 class DqTest(PersonFixture):
-    def test_excluded_meetings_and_absent_poles(self):
+    def test_excluded_meetings(self):
         rec = self.build(name="Lavanti Lauri")
         codes = {d["code"]: d for d in rec["dq"]}
-        self.assertIn("poles_absent", codes)
         self.assertEqual(codes["excluded_meetings"]["meetings"], [
             {"id": "M3", "date": "2026-03-01", "body": "Kunnanvaltuusto", "doctype": "Esityslista",
              "roll_calls": 1, "names_person": 1, "reason": "doctype"},
