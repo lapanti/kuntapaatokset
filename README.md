@@ -6,8 +6,12 @@ Scrape and analyze Finnish municipal decisions from **oncloudos** (Dynasty/Cloud
 Generic over any `<municipality>.oncloudos.com` site and over KTweb portals such as
 `paatokset.vantaa.fi`: point it at a municipality with a config file (`engine: oncloudos` or
 `ktweb`) and the same analysis applies, because every engine writes the same meeting JSON.
-Built for Kirkkonummi first (Espoo and Vantaa follow); reusable by party members in other
-municipalities against their own public records.
+Built for Kirkkonummi first (Espoo, Vantaa and two wellbeing counties follow); reusable by
+anyone in other municipalities against their own public records.
+
+The crawled record is not in this repository: `data/` is gitignored and rebuilt from the
+portals (see [Use](#use) and [Adding a municipality](#adding-a-municipality)). Set
+`KUNTAPAATOKSET_DATA` to keep it outside the checkout.
 
 ## Status
 
@@ -152,10 +156,13 @@ classified `procedural_substantive`, keep their `rationale`, and stay in query r
 procedural rounds in the record carry a stated reason; `procedural_plain` (pure timing, no reason
 given) currently matches none of them, and is listed rather than dropped if it ever does.
 
-## Joining voters to their vaalikone answers
+## Linking voters to their candidacies
 
-`an external dataset` holds each candidate's vaalikone answers keyed by the vaalit.fi candidacy,
-`election_results.id` = `{kunta|alue}-{year}:{area code}:{candidate number}`. `roster` writes
+Roll calls name a voter as written, and the same person is written differently across rounds
+and terms. The stable identity is the vaalit.fi candidacy, keyed here as
+`{kunta|alue}-{year}:{area code}:{candidate number}` (`elections.candidate_id`, built from the
+candidate file's own fields). The same key joins this record to any other dataset keyed by the
+candidacy. `roster` writes
 `data/<muni>/candidates-<election>.json` alongside each roster with that id per candidate, and
 `persons` writes `data/<muni>/persons.json`: one row per distinct voter per term, resolved
 through the very roster party attribution uses (so a name's person is the one its party came
@@ -171,34 +178,7 @@ from) and labelled with how:
 Join on `joinable: true` only: exactly one candidacy with an id. A name with two candidacies is
 `ambiguous` and never joinable. `persons` refuses to run when a term's candidates file is
 missing, rather than emit rows without ids. Vote files stay keyed by name; the table is rebuilt
-offline from them. Which side a vote was on
-still comes only from `votes[].direction`.
-
-### Vote poles
-
-```bash
-python3 -m kuntapaatokset poles -m kirkkonummi --draft                       # add unjudged pool votes
-python3 -m kuntapaatokset poles -m kirkkonummi --apply j.json --judged-by <who>
-python3 -m kuntapaatokset poles -m kirkkonummi --validate
-python3 -m kuntapaatokset poles -m kirkkonummi --export                      # data/<muni>/placed-votes.json
-```
-
-`poles` is the actions half of a words-vs-actions comparison. The words half and the join live
-outside this repo, which never reads vaalikone data.
-
-- **Vote pool**: roll calls on items matched by a motive that `config/topic-map.yaml` aligns
-  with a topic, with a non-`procedural_plain` direction. A round with no direction is counted
-  as unavailable.
-- **Ledger**: `config/vote-poles/<muni>.yaml`, one judged row per (item, round, topic):
-  `jaa_pole` pro / anti / none against the topic's `pro` text in `topic-map.yaml`
-  (`topic_pro`), with the round's `direction.evidence` and labels copied verbatim and a
-  rationale. Validation fails if a reparse changes the quote or labels, or if the `pro` text
-  changes. Judged on what each side meant, never on who voted.
-- **Export**: `data/<muni>/placed-votes.json`, every pro/anti row with its voters. A JAA voter
-  takes `jaa_pole`, an EI voter the opposite, a TYHJÄ voter none. Each voter carries `join`
-  (own / cross_term / not_joinable) and, for own-term joinable persons only, the `candidacy`
-  id from `persons.json`. Rows keep `pole_status` draft or reviewed, plus each party group's
-  majority pole.
+offline from them. Which side a vote was on still comes only from `votes[].direction`.
 
 ### One person's record
 
@@ -219,7 +199,7 @@ counted.
 |---|---|---|
 | `roles`, `presence` | body and role per attended meeting, from the cached pages' Osallistujat tables (Kirkkonummi: from August 2022; Vantaa: the kansilehti from 2026, the Kooste prefix before it); a `varajäsen` row is a substitution | an attendance rate — the table lists nobody absent |
 | `participated` | every item of an attended meeting, `decided_by: consensus` or `vote` | what the person argued |
-| `votes` | the raw `his_side`, the round's `direction`, own-group and all-group tallies, `with_group`, `with_winner`, `solo`, `pole` (from `placed-votes.json`, else null), `suspect` | a position: read `direction` first, as everywhere in this repo |
+| `votes` | the raw `his_side`, the round's `direction`, own-group and all-group tallies, `with_group`, `with_winner`, `solo`, `suspect` | a position: read `direction` first, as everywhere in this repo |
 | `proposals` | each proposal with `outcome`: `adopted_unanimously` / `lapsed` from the handling text, `won_vote` / `lost_vote` from the round whose order sentence names the proposal, else `unknown` | a guess: no readable statement stays `unknown` |
 | `initiatives` | one entry per reference with every filing and response row, `named_as` proposer or signatory | |
 | `dissents`, `mentions` | eriävä mielipide rows naming the person; every section naming the surname in any inflection, with `form: full` or `surname` | |
@@ -452,3 +432,18 @@ Kokouskäsittely with full names ("Äänestysluettelo: JAA: …", or in parenthe
 aluehallitus tally) and the order as "JAA merkitsi … ja EI …" (`cloudncvotes.py`). Another
 portal family (e.g. CaseM) needs a new engine: a module with the `ktweb.Engine` interface that
 turns its pages into the parsed item dict `crawl.apply_item` consumes.
+
+## License and data
+
+The code is licensed under the GNU Affero General Public License v3.0 or later; see
+[`LICENSE`](LICENSE).
+
+The source documents — agendas, minutes, roll-call reports and their attachments — are public
+records of the municipalities and wellbeing counties that publish them, and election results are
+published by the Ministry of Justice at vaalit.fi. This repository contains none of them; it
+fetches them from their publishers.
+
+Data derived by this tool (the JSON under `data/`, the reports under `analysis/reports/`) may be
+shared under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Attribute it as
+"kuntapaatokset, derived from the public records of <publisher>" and keep the per-item
+permalinks, so every claim stays verifiable against the original document.
