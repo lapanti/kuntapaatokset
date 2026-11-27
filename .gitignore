@@ -5,12 +5,12 @@
 db/
 *.sqlite
 
-# Attachments (agenda PDFs) — permalink-only for now; do not commit binaries
-data/**/attachments/
+# The crawled record and everything derived from it. Rebuild with the commands in README.md
+# ("Building the dataset"); point KUNTAPAATOKSET_DATA elsewhere to keep it outside the checkout.
+data/
 
-# Narrative analysis reports are delivered to the user as claude.ai Artifacts, not tracked.
-# The machine backbones they build on (party-behavior.*, issues-scaffold.*) stay tracked.
-analysis/reports/*-issues-parties-drive.md
+# Generated reports (`analyze`, `issues`) and anything written on top of them.
+analysis/reports/
 
 # Python
 __pycache__/
