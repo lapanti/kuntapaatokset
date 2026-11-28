@@ -6,7 +6,7 @@ db/
 *.sqlite
 
 # The crawled record and everything derived from it. Rebuild with the commands in README.md
-# ("Building the dataset"); point KUNTAPAATOKSET_DATA elsewhere to keep it outside the checkout.
+# ("Use", "Adding a municipality"); point KUNTAPAATOKSET_DATA elsewhere to keep it outside the checkout.
 data/
 
 # Generated reports (`analyze`, `issues`) and anything written on top of them.
