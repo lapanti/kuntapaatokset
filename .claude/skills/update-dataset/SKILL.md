@@ -1,7 +1,7 @@
 ---
 name: update-dataset
 description: >-
-  Create or update the crawled Kirkkonummi (or any oncloudos or KTweb municipality) decision dataset:
+  Create or update the crawled Kirkkonummi (or any oncloudos, KTweb or CloudNC municipality or wellbeing county) decision dataset:
   rosters, bodies, per-meeting minutes with roll-call votes, then the analysis backbone. Trigger
   when the user wants to refresh the data, pull new meetings, add a municipality or a new council
   term, or rebuild rosters. Runs in the main thread so the rate-limited crawl stays watchable.
