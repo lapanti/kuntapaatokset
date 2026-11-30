@@ -34,6 +34,14 @@ Walking skeleton. Working end-to-end:
   constructed, so a cache miss is reported rather than fetched, and re-running writes nothing.
 - `query` — **offline** evidence bundle for a motive ("which parties have driven changes
   motivated by fiscal discipline / nature preservation / pensioner benefits"). See below.
+- `issues` — **offline** theme scaffold: machine-suggested theme tags per item and a
+  framing-independent theme × party matrix. Writes `analysis/reports/`.
+- `persons` — **offline** voter → vaalit.fi candidacy table, `data/<muni>/persons.json`. See
+  "Linking voters to their candidacies".
+- `person` — **offline** one voter's sourced record across terms and spellings. See
+  "One person's record".
+- `show` — **offline** read one meeting or item (`show meeting`, `show find`) with raw vote
+  counts, the per-party split and permalinks; never fetches.
 
 Not built yet: viranhaltijapäätökset (`official_search`) and a SQLite query layer.
 
@@ -248,7 +256,7 @@ pip install -r requirements.txt   # requests + PyYAML (both often already presen
 sudo apt install poppler-utils    # pdftotext, for äänestyslista PDF attachments (Espoo)
 ```
 
-Municipalities are config files under `config/municipalities/` (`kirkkonummi`, `espoo`); pass
+Municipalities are config files under `config/municipalities/` (`kirkkonummi`, `espoo`, `vantaa`, `lansi-uusimaa`, `vantaa-kerava`); pass
 one with `-m <slug>`. Espoo's minutes keep the named roll call in an "Äänestyslista § N" PDF
 attachment rather than in the item text; the crawl reads it with `pdftotext`, and such votes
 carry `source: aanestyslista`, the `attachment` URL, and a `direction` taken from the report's
