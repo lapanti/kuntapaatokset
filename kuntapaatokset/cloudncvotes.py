@@ -36,7 +36,7 @@ _ORDER_RE = re.compile(
     # muutosesityksen", "29.1.2025" and "Osa- alue 2. Yhteisömuotoinen" stay inside the label.
     r"(?P<b>[^\n]{3,600}?)(?<!\d)(?<!\bmm)\.\)?(?=\s+[A-ZÅÄÖ]|\s*$)"
     r"|^JAA\s*=\s*(?P<a2>[^\n]{3,600})\n(?:[^\n]*\n){0,3}?EI\s*=\s*(?P<b2>[^\n]{3,600})$",
-    re.M,
+    re.MULTILINE,
 )
 # "JAA äänesti 52 aluevaltuutettu(a), EI äänesti 14 … ja 3 … äänesti tyhjää". The noun runs to
 # a few words ("aluevaltuuston jäsentä", "aluehallituksen jäsentä"), and the aluehallitus names
@@ -54,12 +54,12 @@ _TALLY_RE = re.compile(
     rf"(?:\s*(?:,|ja)\s+(?:(?P<tyhja>\d+){_NOUN}\s+äänesti\s+tyhjää"
     rf"|tyhjää\s+äänesti\s+(?P<tyhja2>\d+){_NOUN}){_PAREN.format('tyhja_names')})?",
 )
-_LIST_RE = re.compile(r"Äänestysluettelo\s*:?", re.I)
+_LIST_RE = re.compile(r"Äänestysluettelo\s*:?", re.IGNORECASE)
 _ROUND_RE = re.compile(r"Äänestys\s+\d+\s*:")
 # "JAA: …", and in early 2022 "JAA 11: …" with the count before the colon.
 _NAME_LINE_RE = re.compile(
     r"^\s*(?P<outcome>JAA|EI|TYHJÄÄ|TYHJÄ|Tyhjää|Tyhjä|POISSA|Poissa)\s*(?:\d+\s*)?:\s*(?P<names>.*)$",
-    re.M,
+    re.MULTILINE,
 )
 _OUTCOME_KEY = {"jaa": "jaa", "ei": "ei", "tyhjää": "tyhja", "tyhjä": "tyhja"}
 

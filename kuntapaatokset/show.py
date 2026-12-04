@@ -185,7 +185,7 @@ def cmd_find(muni: Municipality, args) -> int:
     print(f"{'date':<11} {'id':<12} {'doctype':<12} {'items':>5} {'votes':>5}  body")
     print("-" * 78)
     for r in rows:
-        print(f"{r['date']:<11} {str(r['id']):<12} {str(r['doctype'] or ''):<12} "
+        print(f"{r['date']:<11} {r['id']!s:<12} {r['doctype'] or ''!s:<12} "
               f"{r['items']:>5} {r['votes']:>5}  {r['body']}")
     print(f"\n{len(rows)} of {total}. `show meeting --id <id>` for one meeting.")
     return 0

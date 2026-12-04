@@ -51,7 +51,7 @@ from .config import Municipality
 from .http import cache_path, cached_bytes
 from .issues import norm_party
 from .parse import _proposal_kind, parse_dissents
-from .roster import Roster, normalize
+from .roster import normalize
 
 # Fewer roll calls than this and a rate is an anecdote: the pool for percentiles excludes
 # such voters, and the person's own rates are flagged `low_n`.
@@ -75,16 +75,16 @@ _GRADATION = {
     "nt": "nn", "lt": "ll", "rt": "rr", "tt": "t", "kk": "k", "pp": "p", "nk": "ng",
     "mp": "mm", "t": "d", "k": "", "p": "v",
 }
-_GRADATION_RE = re.compile(r"(nt|lt|rt|tt|kk|pp|nk|mp|t|k|p)([aeiouyäö]+)$", re.I)
+_GRADATION_RE = re.compile(r"(nt|lt|rt|tt|kk|pp|nk|mp|t|k|p)([aeiouyäö]+)$", re.IGNORECASE)
 
 CALLER_MUST = [
-    "A raw his_side (JAA/EI) means nothing by itself; read votes[].direction, which quotes the"
+    ("A raw his_side (JAA/EI) means nothing by itself; read votes[].direction, which quotes the"
     " äänestysjärjestys, before saying what the person voted for. direction null means the"
-    " record is silent, not that the vote was neutral.",
-    "TYHJÄ and absence are not positions. presence[] is a count of attended meetings only; the"
-    " minutes list no absentees, so no attendance rate exists.",
-    "participated[] records shared responsibility for decisions taken while present, not what"
-    " the person argued; consensus means no roll call was minuted.",
+    " record is silent, not that the vote was neutral."),
+    ("TYHJÄ and absence are not positions. presence[] is a count of attended meetings only; the"
+    " minutes list no absentees, so no attendance rate exists."),
+    ("participated[] records shared responsibility for decisions taken while present, not what"
+    " the person argued; consensus means no roll call was minuted."),
     "Quote the url of any row you publish.",
 ]
 
@@ -120,7 +120,7 @@ def surname_stems(surname: str) -> set[str]:
     if m:
         weak = _GRADATION[m.group(1).lower()]
         stems.add(surname[: m.start(1)] + weak + m.group(2))
-    for stem in list(stems):
+    for stem in stems.copy():
         if stem.lower().endswith("nen"):
             stems.add(stem[:-3] + "se")
         elif stem.lower().endswith("i"):
@@ -132,11 +132,11 @@ def name_patterns(surname: str, first: str | None) -> tuple[re.Pattern[str], re.
     """`(surname_re, full_re)`: the surname in any inflection, and the full name in either
     order ("Lauri Lavannin", "Lavanti Lauri"). `full_re` is None without a first name."""
     alts = "|".join(re.escape(s) for s in sorted(surname_stems(surname), key=len, reverse=True))
-    surname_re = re.compile(rf"\b(?:{alts})\w*", re.I)
+    surname_re = re.compile(rf"\b(?:{alts})\w*", re.IGNORECASE)
     if not first:
         return surname_re, None
     f = re.escape(first)
-    full_re = re.compile(rf"\b{f}\s+(?:{alts})\w*|\b(?:{alts})\w*\s+{f}\b", re.I)
+    full_re = re.compile(rf"\b{f}\s+(?:{alts})\w*|\b(?:{alts})\w*\s+{f}\b", re.IGNORECASE)
     return surname_re, full_re
 
 
@@ -367,10 +367,10 @@ def proposal_outcome(
         later = [s for s in starts if s > own]
         window = kasittely[own: min(later) if later else len(kasittely)]
     for sentence in _sentences(window):
-        if re.search(r"\brauke\w*", sentence, re.I):
+        if re.search(r"\brauke\w*", sentence, re.IGNORECASE):
             return "lapsed", {"sentence": sentence[-240:]}
-        if re.search(r"yksimielisesti", sentence, re.I):
-            if re.search(r"\bei\b", sentence[: sentence.lower().find("yksimielisesti")], re.I):
+        if re.search(r"yksimielisesti", sentence, re.IGNORECASE):
+            if re.search(r"\bei\b", sentence[: sentence.lower().find("yksimielisesti")], re.IGNORECASE):
                 break  # "ei hyväksytty yksimielisesti": contested, read the rounds
             return "adopted_unanimously", {"sentence": sentence[-240:]}
     kind_side = _KIND_SIDE.get(proposal.get("kind") or "")
@@ -613,7 +613,7 @@ def build(
                         named_as = "signatory"
                     if named_as:
                         ref = ini.get("ref") or item["id"]
-                        stage = "response" if re.search(r"vastaus", item.get("title") or "", re.I) else "filed"
+                        stage = "response" if re.search(r"vastaus", item.get("title") or "", re.IGNORECASE) else "filed"
                         entry = initiatives.setdefault(ref, {"ref": ini.get("ref"), "title": item.get("title"), "party": None, "named_as": named_as, "items": []})
                         if ini.get("party") and not entry["party"]:
                             entry["party"] = norm_party(ini["party"])
@@ -788,9 +788,9 @@ def render_text(record: dict) -> str:
             f"{i['term']} {i['name']} {i['party'] or '-'} {i['match']} {','.join(i['result_ids']) or '-'}"
             for i in meta["identities"]) or "none in persons.json"),
         "",
-        f"roles {c['roles']}, presence {c['presence_meetings']} meetings, participated {c['participated']} items, "
+        (f"roles {c['roles']}, presence {c['presence_meetings']} meetings, participated {c['participated']} items, "
         f"votes {c['votes']}, proposals {c['proposals']}, initiatives {c['initiatives']} ({c['initiative_rows']} rows), "
-        f"dissents {c['dissents']}, mentions {c['mentions']} in {c['mentioned_items']} items",
+        f"dissents {c['dissents']}, mentions {c['mentions']} in {c['mentioned_items']} items"),
     ]
     if record["presence"]:
         lines += ["", "Presence (counts only; the minutes list no absentees):"]

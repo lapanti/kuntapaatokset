@@ -41,45 +41,45 @@ def norm_party(p: str) -> str:
 # kaavoitus. Finnish is agglutinative, so these are stems matched as substrings (no word boundaries).
 THEME_RULES: list[tuple[str, str]] = [
     ("arvot/yhdenvertaisuus",
-     r"pride|liputus|liputt|tasa-arvo|yhdenvertais|syrjin|rasismi|antirasi|kotoutu|maahanmuutt|"
+     (r"pride|liputus|liputt|tasa-arvo|yhdenvertais|syrjin|rasismi|antirasi|kotoutu|maahanmuutt|"
      r"monikulttuur|kuukautisvälin|vähemmist|saamelais|ihmisoikeu|ihmiskaup|hyväksikäyt|"
-     r"siirtokun|israel|ruotsinkiel|kaksikielis|kielikylp"),
+     r"siirtokun|israel|ruotsinkiel|kaksikielis|kielikylp")),
     ("ympäristö/luonto/metsä",
-     r"metsä|luonto|luontovii|ympärist|ilmasto|energia|energian|hiili|kierrätys|muovi|vieraslaj|"
+     (r"metsä|luonto|luontovii|ympärist|ilmasto|energia|energian|hiili|kierrätys|muovi|vieraslaj|"
      r"aurinkopan|aurinkopuisto|ekologi|kompensaatio|järvien|vesist|virtaves|ranta.{0,20}kunnost|"
-     r"melu|ylijäämäma|monimuotoisu|lumo-ohjel"),
+     r"melu|ylijäämäma|monimuotoisu|lumo-ohjel")),
     ("kaavoitus/maankäyttö",
-     r"kaava|asemakaav|yleiskaav|maankäyt|tonttij|maanhankin|käynnistämissopimu|hankesuunnitel|"
+     (r"kaava|asemakaav|yleiskaav|maankäyt|tonttij|maanhankin|käynnistämissopimu|hankesuunnitel|"
      r"kiinteistö.{0,20}(myyn|myyt|osto)|rakennuttajaorgan|nähtäville|kaavoitusohjel|"
-     r"alueidenkäyttöla|rakennusjärjesty|asuntomessu"),
+     r"alueidenkäyttöla|rakennusjärjesty|asuntomessu")),
     ("talous/verotus",
-     r"talousarvi|taloussuunnitel|veroprosent|kiinteistövero|tilinpää|osavuosikatsau|määräraha|"
-     r"kestäv.{0,15}kuntatalou|talouden tasapain|kannustinjärjest|lisämäärärah|budjet"),
+     (r"talousarvi|taloussuunnitel|veroprosent|kiinteistövero|tilinpää|osavuosikatsau|määräraha|"
+     r"kestäv.{0,15}kuntatalou|talouden tasapain|kannustinjärjest|lisämäärärah|budjet")),
     ("sivistys/koulutus/varhaiskasvatus",
-     r"koulu|opetus|varhaiskasvatu|päiväkot|oppilas|toisen asteen|kirjasto|lukio|"
-     r"iltapäivätoimin|iltapäiväkäyt|aamupala|kouluruo|kasvisruo|omnia|someturv|monitoimitalo"),
+     (r"koulu|opetus|varhaiskasvatu|päiväkot|oppilas|toisen asteen|kirjasto|lukio|"
+     r"iltapäivätoimin|iltapäiväkäyt|aamupala|kouluruo|kasvisruo|omnia|someturv|monitoimitalo")),
     ("sote/hyvinvointi",
-     r"hyvinvoin|terveyt|terveys|sosiaali|vanhus|ikäänty|omaishoi|vammais|hyvinvointialue|"
-     r"kaikukort|asunnottom|toimintakyv|esteet"),
+     (r"hyvinvoin|terveyt|terveys|sosiaali|vanhus|ikäänty|omaishoi|vammais|hyvinvointialue|"
+     r"kaikukort|asunnottom|toimintakyv|esteet")),
     ("liikenne/infra",
-     r"liiken|\btie\b|teiden|tienpito|tienpid|katu|jalkakäytäv|suojatie|risteys|joukkoliiken|"
+     (r"liiken|\btie\b|teiden|tienpito|tienpid|katu|jalkakäytäv|suojatie|risteys|joukkoliiken|"
      r"pyöräi|kunnossapit|auraus|talvikunnossa|vessa|käymälä|\bsilta\b|väylä|oppilaskulje|"
-     r"koulukulje|länsirata|\braide|\brata\b"),
+     r"koulukulje|länsirata|\braide|\brata\b")),
     ("elinkeino/yrittäjyys/työllisyys",
-     r"yrittäj|elinkein|elinvoima|työllisy|työpaik|kesätyö|matkailu|parenteesikesku|"
-     r"te-palvelu|työvoimapalvelu|yritysneuvon|aluekehity"),
+     (r"yrittäj|elinkein|elinvoima|työllisy|työpaik|kesätyö|matkailu|parenteesikesku|"
+     r"te-palvelu|työvoimapalvelu|yritysneuvon|aluekehity")),
     ("henkilöstö/hankinnat",
-     r"henkilöst|rekrytoin|\bvirka|viran.{0,10}(täyt|hoit)|hankinnoi|hankinta|kilpailut|"
-     r"määräaikai.{0,15}työsuhde|työsuhtei|robottipoh|siivou"),
+     (r"henkilöst|rekrytoin|\bvirka|viran.{0,10}(täyt|hoit)|hankinnoi|hankinta|kilpailut|"
+     r"määräaikai.{0,15}työsuhde|työsuhtei|robottipoh|siivou")),
     ("hallinto/avoimuus",
-     r"avoimuu|osallistuv.{0,10}budjet|tiedonsaan|läpinäky|korruptio|sisäisen tarkast|"
+     (r"avoimuu|osallistuv.{0,10}budjet|tiedonsaan|läpinäky|korruptio|sisäisen tarkast|"
      r"hallintosään|johtosään|tarkastaj|selvity.{0,15}riippumat|järjestöystäväl|otto-oikeu|"
-     r"valtuutettujen lukumäär|valtuustopaik|yhteistoimintasopimu|osakassopimu|västra"),
+     r"valtuutettujen lukumäär|valtuustopaik|yhteistoimintasopimu|osakassopimu|västra")),
     ("kulttuuri/vapaa-aika",
-     r"kulttuur|liikun|urheilu|jalkapallo|hiihto|\blatu\b|ladun|jääkent|jääratoj|frisbeegolf|"
-     r"graffiti|uimaran|uimahal|vesijump|puisto|leikkipaik|nuoriso|walkers|kirsikkapui|merellin"),
+     (r"kulttuur|liikun|urheilu|jalkapallo|hiihto|\blatu\b|ladun|jääkent|jääratoj|frisbeegolf|"
+     r"graffiti|uimaran|uimahal|vesijump|puisto|leikkipaik|nuoriso|walkers|kirsikkapui|merellin")),
 ]
-_THEME_RES = [(name, re.compile(pat, re.I)) for name, pat in THEME_RULES]
+_THEME_RES = [(name, re.compile(pat, re.IGNORECASE)) for name, pat in THEME_RULES]
 UNCLASSIFIED = "luokittelematon"
 
 

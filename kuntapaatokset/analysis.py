@@ -21,7 +21,12 @@ from itertools import combinations
 from pathlib import Path
 
 from .config import Municipality
-from .crawl import DATA_ROOT, is_in_term, load_rosters, load_term_maps, roster_for_meeting
+from .crawl import (
+    DATA_ROOT,
+    is_in_term,
+    load_rosters,
+    load_term_maps,
+)
 from .roster import Roster
 
 REPORTS_ROOT = Path(__file__).resolve().parent.parent / "analysis" / "reports"

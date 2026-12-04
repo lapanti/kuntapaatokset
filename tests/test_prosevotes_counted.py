@@ -106,49 +106,49 @@ class CountedRoundTest(unittest.TestCase):
     def test_variants(self):
         cases = [
             # 20231565-3: "2 kpl Jaa-ääniä".
-            ("äänet jakautuivat seuraavasti: 2 kpl Jaa-ääniä (Kari ja Hedberg) ja 7 kpl Ei-ääniä "
+            (("äänet jakautuivat seuraavasti: 2 kpl Jaa-ääniä (Kari ja Hedberg) ja 7 kpl Ei-ääniä "
              "(Utriainen, Piili, Jeremejew, Oksanen, Järvinen, Kärkimaa ja Björkqvist) ja 1 Tyhjä-ääni "
-             "(Ekman), jolloin Elina Utriaisen evästys hyväksyttiin.",
+             "(Ekman), jolloin Elina Utriaisen evästys hyväksyttiin."),
              {"jaa": 2, "ei": 7, "tyhja": 1}, "Björkqvist"),
             # 20241623-3: "8 kpl Jaa-ääniä", "2 kpl ei-ääniä".
-            ("äänet jakautuivat seuraavasti: 8 kpl Jaa-ääniä (Oksanen, Ekman, Piili, Hedberg, "
+            (("äänet jakautuivat seuraavasti: 8 kpl Jaa-ääniä (Oksanen, Ekman, Piili, Hedberg, "
              "Björkqvist, Kari, Järvinen ja Utriainen) ja 2 kpl ei-ääniä (Jeremejew ja Kärkimaa), "
-             "jolloin esittelijän päätösehdotus voitti.",
+             "jolloin esittelijän päätösehdotus voitti."),
              {"jaa": 8, "ei": 2, "tyhja": 0}, "Kärkimaa"),
             # 20231523-3: the count after the side, "Jaa-ääniä 2 kpl".
-            ("äänet jakautuivat seuraavasti: Jaa-ääniä 2 kpl (Karkinen ja Ketola) ja 8 kpl Ei- ääniä "
+            (("äänet jakautuivat seuraavasti: Jaa-ääniä 2 kpl (Karkinen ja Ketola) ja 8 kpl Ei- ääniä "
              "(Polkko, Valtanen, Salonen, Liljequist, Kelkka, Åström, Jäppinen ja Frimodig) ja 1 Tyhjä "
-             "-ääni (Lindholm), jolloin Hannu Valtasen vastaesitys voitti.",
+             "-ääni (Lindholm), jolloin Hannu Valtasen vastaesitys voitti."),
              {"jaa": 2, "ei": 8, "tyhja": 1}, "Frimodig"),
             # 20241919-3: bare "2 JAA (", and the EI list's ")" missing before "jolloin".
-            ("Äänet jakautuivat seuraavasti: 2 JAA (Karkinen, Jäppinen S.) 8 EI (Kelkka, Åström, "
+            (("Äänet jakautuivat seuraavasti: 2 JAA (Karkinen, Jäppinen S.) 8 EI (Kelkka, Åström, "
              "Frimodig, Liljequist, Snellman, Valtanen, Salonen, Jäppinen P., jolloin evästystä ei "
-             "hyväksytty",
+             "hyväksytty"),
              {"jaa": 2, "ei": 8, "tyhja": 0}, "Jäppinen P"),
             # 20262340-4: the JAA list's ")" missing before the next side.
-            ("Äänet jakautuivat seuraavasti. 7 JAA-ääntä (Polkko, Lindström, Tuominen, Vasenius, "
+            (("Äänet jakautuivat seuraavasti. 7 JAA-ääntä (Polkko, Lindström, Tuominen, Vasenius, "
              "Ragnell, Kaurila, Dannbäck 4 EI- ääntä (Pekkarniemi, Somervuori, Lahti, Ronkainen), "
-             "jolloin puheenjohtajan evästysehdotus voitti.",
+             "jolloin puheenjohtajan evästysehdotus voitti."),
              {"jaa": 7, "ei": 4, "tyhja": 0}, "Ronkainen"),
             # 20252220-8: "3 TYHJÄÄ (" between JAA and EI.
-            ("Äänet jakautuivat seuraavasti: 1 JAA-ääni (Granström) 3 TYHJÄÄ (Kaurila, Pekkarniemi, "
+            (("Äänet jakautuivat seuraavasti: 1 JAA-ääni (Granström) 3 TYHJÄÄ (Kaurila, Pekkarniemi, "
              "Hakapää) 7 EI-ääntä (Ragnell, Castrén, Vasenius, Lahti, Somervuori, Dannbäck, "
-             "Ronkainen), jolloin Jukka Lahden ehdotus voitti.",
+             "Ronkainen), jolloin Jukka Lahden ehdotus voitti."),
              {"jaa": 1, "ei": 7, "tyhja": 3}, "Ronkainen"),
             # 20231603-11: "JAA 1 (", and a voter's note in nested parentheses.
-            ("Äänet jakautuivat seuraavasti: JAA 1 (Åström) EI 8 (P. Jäppinen(ei koneella), "
+            (("Äänet jakautuivat seuraavasti: JAA 1 (Åström) EI 8 (P. Jäppinen(ei koneella), "
              "Jäppinen S., Kelkka, Salonen, Polkko, Valtanen, Liljequist, Karkinen), jolloin "
-             "Jäppisen evästys lisätään päätökseen.",
+             "Jäppisen evästys lisätään päätökseen."),
              {"jaa": 1, "ei": 8, "tyhja": 0}, "Karkinen"),
             # 20262246-3: EI first.
-            ("Äänet jakautuivat seuraavasti: 8 EI- ääntä (Polkko, Rönnberg, Somervuori, Lindström, "
+            (("Äänet jakautuivat seuraavasti: 8 EI- ääntä (Polkko, Rönnberg, Somervuori, Lindström, "
              "Pekkarniemi, Kaurila, Vasenius, Ragnell) 2 JAA-ääntä (Lahti, Ronkainen) 1 TYHJÄ "
-             "(Granström), jolloin Ragnellin evästysehdotus voitti.",
+             "(Granström), jolloin Ragnellin evästysehdotus voitti."),
              {"jaa": 2, "ei": 8, "tyhja": 1}, "Ragnell"),
             # 20241799-4: no space in "2JAA-ääntä".
-            ("Äänet jakautuivat seuraavasti: 2JAA-ääntä (Ketola, Karkinen) 7 EI-ääntä (Salonen, "
+            (("Äänet jakautuivat seuraavasti: 2JAA-ääntä (Ketola, Karkinen) 7 EI-ääntä (Salonen, "
              "Valtanen, Polkko, Jäppinen P., Liljequist, Åström, Frimodig) 1 TYHJÄ (Kelkka), jolloin "
-             "muutosehdotus voitti.",
+             "muutosehdotus voitti."),
              {"jaa": 2, "ei": 7, "tyhja": 1}, "Frimodig"),
         ]
         for text, totals, last_ei in cases:
@@ -230,7 +230,7 @@ class CountedRoundTest(unittest.TestCase):
         self.assertEqual(len(votes[0]["ei"]), 5)
 
     def test_palautus_is_procedural_substantive(self):
-        vote, direction = _one(PALAUTUS)
+        _vote, direction = _one(PALAUTUS)
         self.assertEqual((direction["jaa_kind"], direction["ei_kind"]), ("other", "jatkokasittely"))
         self.assertEqual(direction["kind"], "procedural_substantive")
         self.assertIn("Asia palautetaan uuteen valmisteluun", direction["rationale"])
@@ -255,7 +255,7 @@ class CountedRoundTest(unittest.TestCase):
 
     def test_a_tie_the_minutes_settle(self):
         # 20262237-7 (its "ännestävät" typo corrected so the order reads).
-        vote, direction = _one(
+        _vote, direction = _one(
             "Käsittely Puheenjohtaja käynnisti äänestyksen. Ne, jotka kannattavat pohjaehdotusta, "
             "äänestävät JAA ja ne, jotka kannattavat puheenjohtajan muutosehdotusta, äänestävät EI. "
             "Puheenjohtaja päätti äänestyksen. Äänet jakautuivat seuraavasti: 5 JAA-ääntä (Halme, "

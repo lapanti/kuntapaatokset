@@ -260,7 +260,7 @@ class MeetingPageTest(unittest.TestCase):
         self.assertIn(b"/Type/Catalog", pdf)
 
     def test_page_objects_match_the_single_pattern(self):
-        pattern = re.compile(rb"(\d+) 0 obj\s*<<(?:(?!endobj).)*?/Type\s*/Page(?![s\w])", re.S)
+        pattern = re.compile(rb"(\d+) 0 obj\s*<<(?:(?!endobj).)*?/Type\s*/Page(?![s\w])", re.DOTALL)
         cases = [
             b"",
             b"1 0 obj<</Type/Page>>endobj",

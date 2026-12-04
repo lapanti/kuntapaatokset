@@ -35,8 +35,8 @@ import re
 from .roster import normalize
 
 # Singular with one voter: "JAA-äänen antoi jäsen Pajuoja", "sai 1 JAA-äänen".
-MARKER_RE = re.compile(r"JAA-äänen\s+antoi(?:vat)?\b", re.I)
-_EI_MARK_RE = re.compile(r"\s*EI-äänen\s+antoi(?:vat)?\b", re.I)
+MARKER_RE = re.compile(r"JAA-äänen\s+antoi(?:vat)?\b", re.IGNORECASE)
+_EI_MARK_RE = re.compile(r"\s*EI-äänen\s+antoi(?:vat)?\b", re.IGNORECASE)
 
 _NUMBER_WORDS = {
     "yksi": 1, "kaksi": 2, "kolme": 3, "neljä": 4, "viisi": 5, "kuusi": 6, "seitsemän": 7,
@@ -47,7 +47,7 @@ _COUNT = r"(\d+|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + r")
 
 # "Tyhjää äänestivät valtuutetut Alaviiri, …" names the voters; "tyhjää äänesti kaksi
 # valtuutettua" only counts them and belongs to the tally sentence.
-_TYHJA_MARK_RE = re.compile(rf"\s*Tyhjää\s+äänesti(?:vät)?\b(?!\s+{_COUNT}\b)", re.I)
+_TYHJA_MARK_RE = re.compile(rf"\s*Tyhjää\s+äänesti(?:vät)?\b(?!\s+{_COUNT}\b)", re.IGNORECASE)
 
 # A list ends at a sentence end (period, then a capital: "… ja Valle. Koska …"), at the next
 # list's marker, or at "Koska". "2. varapuheenjohtaja" and "1.varapuheenjohtaja" do not end it:
@@ -61,7 +61,7 @@ _LIST_END_RE = re.compile(
 # (sic), "valtuutettu", "valtuutetut", "varavaltuutetut", "jäsen", "jäsenet".
 _ROLE_RE = re.compile(
     r"^(?:\d+\.\s*)?(?:vara)?(?:puheen?johtaja|puheejohtaja|valtuutet+u|valtuutetut|jäsen|jäsenet)\b\s*",
-    re.I,
+    re.IGNORECASE,
 )
 
 # The order sentence. The JAA side is sometimes negated: "Niiden, jotka eivät kannattaneet
@@ -71,7 +71,7 @@ _ORDER_RE = re.compile(
     # "…kannattivat, että jäsen Wickströmin ehdotus lisätään päätökseen, tuli äänestää…"
     r"[Nn]iiden,?\s+jotka\s+(?P<neg>eivät\s+)?kannat\w*,?\s+(?P<label>.{3,220}?)\s*,?\s*"
     r"tuli\s+äänestää\s*[\"”“]?\s*(?P<side>JAA|EI)\b[\"”“]?",
-    re.S,
+    re.DOTALL,
 )
 # "Suoritetussa äänestyksessä <a> sai 57 JAA-ääntä ja <b> (sai) 7 EI-ääntä." One tally misprints
 # "sai EI-14 ääntä". A tally without the JAA/EI words ("sai 71 ääntä") is not read: mapping its
@@ -79,11 +79,11 @@ _ORDER_RE = re.compile(
 _TALLY_RE = re.compile(
     r"Suoritetussa\s+äänestyksessä\s+(?P<a>.{3,220}?)\s+sai\s+(?P<jaa>\d+)\s+JAA-ään(?:tä|en)\s+ja\s+"
     r"(?P<b>.{3,220}?)\s+(?:sai\s+)?(?:EI-\s*(?P<ei1>\d+)\s+ään(?:tä|en)|(?P<ei2>\d+)\s+EI-ään(?:tä|en))",
-    re.S,
+    re.DOTALL,
 )
 _TYHJA_TOTAL_RE = re.compile(
     rf"Lisäksi\s+(?:annettiin\s+{_COUNT}\s+tyhj\w*\s+ään\w*|tyhjää\s+äänesti\s+{_COUNT}\s)",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -137,7 +137,10 @@ def _capitalised_stems(text: str) -> set[str]:
 
 def parse(own: str, kasittely: str | None = None) -> tuple[list[dict], list[dict | None]]:
     """`(votes, directions)` for every "JAA-äänen antoivat" round in `own`, in text order."""
-    from .parse import _RATIONALE_RE, _side_kind  # shared markers; private there on purpose
+    from .parse import (  # shared markers; private there on purpose
+        _RATIONALE_RE,
+        _side_kind,
+    )
 
     votes: list[dict] = []
     directions: list[dict | None] = []
@@ -257,14 +260,14 @@ _C_AANI = r"(?:\s*-\s*|\s+)ään\w*"
 _C_END = r"(?![^\W\d_])"  # the side word ends here: "4 eivät" is no group
 # "6 Jaa-ääntä", "2 kpl Jaa-ääniä", "kaksi (2) ’JAA’ -ääntä", "3 TYHJÄÄ", "2JAA-ääntä".
 _COUNT_FIRST_RE = re.compile(
-    rf"{_C_COUNT}\s*(?:kpl\s*)?{_C_QUOTE}{_C_SIDE}{_C_QUOTE}(?:{_C_AANI})?{_C_END}", re.I
+    rf"{_C_COUNT}\s*(?:kpl\s*)?{_C_QUOTE}{_C_SIDE}{_C_QUOTE}(?:{_C_AANI})?{_C_END}", re.IGNORECASE
 )
 # "Jaa-ääniä 2 kpl", "JAA 1", "EI 8".
 _SIDE_FIRST_RE = re.compile(
-    rf"{_C_QUOTE}{_C_SIDE}{_C_QUOTE}(?:{_C_AANI})?\s*{_C_COUNT}(?:\s*kpl)?{_C_END}", re.I
+    rf"{_C_QUOTE}{_C_SIDE}{_C_QUOTE}(?:{_C_AANI})?\s*{_C_COUNT}(?:\s*kpl)?{_C_END}", re.IGNORECASE
 )
-_ROUND_START_RE = re.compile(r"\b(?:jakautu\w*|annettiin)\b", re.I)
-_C_SEP_RE = re.compile(r"\s*(?:[,;]\s*)?(?:(?:ja|sekä)\s+)?", re.I)
+_ROUND_START_RE = re.compile(r"\b(?:jakautu\w*|annettiin)\b", re.IGNORECASE)
+_C_SEP_RE = re.compile(r"\s*(?:[,;]\s*)?(?:(?:ja|sekä)\s+)?", re.IGNORECASE)
 _C_PAREN_RE = re.compile(r"\s*\(")
 _C_COLON_RE = re.compile(r"\s*:(?!\s*\d)\s*")
 _C_JOLLOIN_RE = re.compile(r"\bjolloin\b")
@@ -527,7 +530,7 @@ def _counted_direction(
 
 def _deliberation_start(own: str, pos: int) -> int | None:
     """End of the Käsittely label when the text just before `pos` is the deliberation."""
-    from .parse import SECTION_LABELS, _SECTION_RE
+    from .parse import _SECTION_RE, SECTION_LABELS
 
     last = None
     for m in _SECTION_RE.finditer(own, 0, pos):
@@ -583,7 +586,7 @@ def casting_vote(vote: dict, participants: list[tuple[str, str]] | None) -> None
 # a councillor's surname cannot make that surname ambiguous or resolve to the wrong person.
 # Vantaa numbers vice-chairs in Roman: "I varapuheenjohtaja".
 _VOTING_ROLE_RE = re.compile(
-    r"^(?:\d+\.\s*|I{1,3}\s+)?(?:vara)?(?:puheenjohtaja|valtuutet+u|jäsen)$", re.I
+    r"^(?:\d+\.\s*|I{1,3}\s+)?(?:vara)?(?:puheenjohtaja|valtuutet+u|jäsen)$", re.IGNORECASE
 )
 
 

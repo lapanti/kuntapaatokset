@@ -41,8 +41,8 @@ SEARCH_SECTIONS = ("paatosehdotus", "paatos", "kasittely")
 # record; turning record into a judgement is the caller's work, and these are the steps it takes.
 CALLER_MUST = [
     "Read each item's proposals[].text against sections.paatosehdotus, the base proposal.",
-    "Decide whether that proposal moved toward or away from the motive — the record does not"
-    " say, and a stem match only means the item mentions the motive.",
+    ("Decide whether that proposal moved toward or away from the motive — the record does not"
+    " say, and a stem match only means the item mentions the motive."),
     "Only then map party -> side, via votes[].parties together with votes[].direction.",
     "Treat procedural_plain and unresolved as evidence not yet read, not as absence of one.",
     "Quote the permalink for any claim you publish.",
@@ -57,7 +57,7 @@ def load_motives() -> dict[str, dict]:
 
 
 def _compile(stems: list[str]) -> re.Pattern[str]:
-    return re.compile("|".join(stems), re.I)
+    return re.compile("|".join(stems), re.IGNORECASE)
 
 
 def _item_blob(item: dict) -> str:
@@ -68,7 +68,7 @@ def _item_blob(item: dict) -> str:
 
 
 def _matched_stems(stems: list[str], blob: str) -> list[str]:
-    return [s for s in stems if re.search(s, blob, re.I)]
+    return [s for s in stems if re.search(s, blob, re.IGNORECASE)]
 
 
 def _excerpt(pattern: re.Pattern[str], blob: str, width: int = 240) -> str | None:
@@ -334,12 +334,12 @@ def _caveats(coverage: dict, suspect: int, repaired: int, stem_source: str) -> l
 def render_text(bundle: dict) -> str:
     """Human-readable rendering of the bundle for terminal use."""
     lines = [
-        f"{bundle['motive_label']}  ({bundle['municipality']}, "
-        f"stems: {bundle['stem_source']})",
-        f"{bundle['matched_items']} matching item(s); "
+        (f"{bundle['motive_label']}  ({bundle['municipality']}, "
+        f"stems: {bundle['stem_source']})"),
+        (f"{bundle['matched_items']} matching item(s); "
         f"direction parsed {bundle['coverage']['parsed']}, "
         f"agent {bundle['coverage']['agent']}, "
-        f"unresolved {bundle['coverage']['unresolved']}",
+        f"unresolved {bundle['coverage']['unresolved']}"),
         "",
         "initiative_drive — signed initiatives and dissents only, never votes:",
     ]
