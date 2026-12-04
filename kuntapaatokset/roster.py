@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 
-
 # Acute and grave accents the candidate file drops but the minutes keep ("Limnéll" / "Limnell").
 # ä, ö and å are letters of their own in Finnish and Swedish and are left alone.
 _ACCENTS = str.maketrans("éèêëáàâóòôúùûíìîç", "eeeeaaaooouuuiiic")

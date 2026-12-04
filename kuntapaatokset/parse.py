@@ -19,7 +19,7 @@ import re
 # --- helpers ---------------------------------------------------------------
 
 _TAG = re.compile(r"<[^>]+>")
-_SCRIPT_STYLE = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.S | re.I)
+_SCRIPT_STYLE = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.DOTALL | re.IGNORECASE)
 
 
 def to_text(page: str) -> str:
@@ -32,7 +32,7 @@ def to_text(page: str) -> str:
 
 
 def _title(page: str) -> str:
-    m = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
+    m = re.search(r"<title>(.*?)</title>", page, re.DOTALL | re.IGNORECASE)
     return html.unescape(m.group(1)).strip() if m else ""
 
 
@@ -41,7 +41,7 @@ def _title(page: str) -> str:
 # Pages that declare ISO-8859-1 were cached through chardet's `mac_roman` guess (see
 # http.py `_pick_encoding`), which renders `Päätös` as `P‰‰tˆs`. Re-encoding with mac_roman
 # recovers the original wire bytes, which then decode correctly as latin-1.
-_DECLARES_LATIN1 = re.compile(r"charset=[\"']?\s*(?:iso-?8859-1|latin-?1)", re.I)
+_DECLARES_LATIN1 = re.compile(r"charset=[\"']?\s*(?:iso-?8859-1|latin-?1)", re.IGNORECASE)
 # A label that only appears once the text is decoded correctly. Used to confirm the repair
 # actually helped rather than assuming it did.
 _GOOD_LABEL = re.compile(r"Päätös|Käsittely|Esittelijä|Beslut|Behandling")
@@ -66,7 +66,7 @@ def repair_encoding(page: str) -> str:
 
 # --- bodies (meeting_frames) ----------------------------------------------
 
-_BODY_RE = re.compile(r"page=meetings&id=(\d+)'>([^<]+)</a>", re.I)
+_BODY_RE = re.compile(r"page=meetings&id=(\d+)'>([^<]+)</a>", re.IGNORECASE)
 
 
 def parse_bodies(page: str) -> list[dict]:
@@ -80,7 +80,7 @@ def parse_bodies(page: str) -> list[dict]:
 
 # --- meetings list (meetings&id=B) ----------------------------------------
 
-_MEETING_LINK_RE = re.compile(r"page=meeting&id=(\d+)'", re.I)
+_MEETING_LINK_RE = re.compile(r"page=meeting&id=(\d+)'", re.IGNORECASE)
 
 
 def parse_meetings_list(page: str) -> list[str]:
@@ -101,7 +101,7 @@ def parse_body_page(page: str) -> dict:
 
 # --- meeting (meeting&id=M) ------------------------------------------------
 
-_ITEM_LINK_RE = re.compile(r"page=meetingitem&id=([\d-]+)'[^>]*>(.*?)</a>", re.S | re.I)
+_ITEM_LINK_RE = re.compile(r"page=meetingitem&id=([\d-]+)'[^>]*>(.*?)</a>", re.DOTALL | re.IGNORECASE)
 # "<Body> Pöytäkirja|Esityslista DD.MM.YYYY ..." — anything after the date (time, location,
 # Tarkastettu, a ⁄ separator) varies and is ignored. An Esityslista is an agenda for an
 # unheld meeting (no votes/decisions yet); a Pöytäkirja is the minutes. A supplementary
@@ -146,10 +146,10 @@ def parse_meeting(page: str) -> dict:
 # Located by its caption, which both page layouts share: `<table class='tbl participants'>` and
 # the 2026 `<table class='data-part-table'>`.
 _PARTICIPANTS_TABLE_RE = re.compile(
-    r"<table[^>]*>\s*<caption[^>]*>\s*Osallistujat\s*</caption>.*?</table>", re.S
+    r"<table[^>]*>\s*<caption[^>]*>\s*Osallistujat\s*</caption>.*?</table>", re.DOTALL
 )
 _PARTICIPANT_ROW_RE = re.compile(
-    r"<tr class='trDat[^']*'>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>", re.S
+    r"<tr class='trDat[^']*'>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>", re.DOTALL
 )
 
 
@@ -162,7 +162,7 @@ def parse_participants(page: str) -> list[tuple[str, str]]:
     table = _PARTICIPANTS_TABLE_RE.search(repair_encoding(page))
     if not table:
         return []
-    clean = lambda s: re.sub(r"\s+", " ", html.unescape(_TAG.sub(" ", s))).strip()  # noqa: E731
+    clean = lambda s: re.sub(r"\s+", " ", html.unescape(_TAG.sub(" ", s))).strip()
     return [(clean(n), clean(r)) for n, r in _PARTICIPANT_ROW_RE.findall(table.group(0))]
 
 
@@ -177,14 +177,14 @@ _TOTALS_RE = re.compile(
     rf"annettiin\s+(\d+)\s+JAA\s+{_AANI}"
     rf"(?:\s*,\s*|\s+ja\s+)(\d+)\s+EI\s+{_AANI}"
     rf"(?:(?:\s*,\s*|\s+ja\s+)(\d+)\s+tyhj(?:ää|ä)\s+{_AANI})?",
-    re.I,
+    re.IGNORECASE,
 )
-_NAMELIST_RE = re.compile(rf"JAA\s+{_VERB}\b", re.I)
+_NAMELIST_RE = re.compile(rf"JAA\s+{_VERB}\b", re.IGNORECASE)
 _BOUNDARY_RE = re.compile(
-    rf"JAA\s+{_VERB}\b|Äänestyksessä\s+annettiin|Päätöshistoria|\bPäätös\b|\bPoissa\b", re.I
+    rf"JAA\s+{_VERB}\b|Äänestyksessä\s+annettiin|Päätöshistoria|\bPäätös\b|\bPoissa\b", re.IGNORECASE
 )
-_EI_RE = re.compile(rf"EI\s+{_VERB}\b", re.I)
-_TYHJA_RE = re.compile(rf"Tyhj(?:ää|ä)\s+{_VERB}\b", re.I)
+_EI_RE = re.compile(rf"EI\s+{_VERB}\b", re.IGNORECASE)
+_TYHJA_RE = re.compile(rf"Tyhj(?:ää|ä)\s+{_VERB}\b", re.IGNORECASE)
 
 
 def _split_names(chunk: str) -> list[str]:
@@ -367,14 +367,14 @@ def count_labels(text: str, key: str) -> int:
 # Hrefs are relative and resolved against the item URL by the caller. Binaries are never
 # downloaded — permalink and title only.
 _ATTACH_TABLE_RE = re.compile(
-    r"<caption[^>]*>\s*(Liitteet|Liite|Oheismateriaali)\s*</caption>(.*?)</table>", re.S | re.I
+    r"<caption[^>]*>\s*(Liitteet|Liite|Oheismateriaali)\s*</caption>(.*?)</table>", re.DOTALL | re.IGNORECASE
 )
 _ATTACH_LINK_RE = re.compile(
     r"<a[^>]+href=['\"]([^'\"]*kokous/[^'\"]+)['\"][^>]*>(.*?)</a>"
     r"(?:\s*<br\s*/?>\s*<span class=['\"]filesize['\"]>\(([^)]*)\)</span>)?",
-    re.S | re.I,
+    re.DOTALL | re.IGNORECASE,
 )
-_PREFIX_SPAN_RE = re.compile(r"<span class=['\"]prefix['\"]>([^<]*)</span>", re.I)
+_PREFIX_SPAN_RE = re.compile(r"<span class=['\"]prefix['\"]>([^<]*)</span>", re.IGNORECASE)
 
 
 def parse_attachments(page: str) -> list[dict]:
@@ -439,7 +439,7 @@ _PROPOSAL_RE = re.compile(
     r"(?:on\s+|oli\s+)?(?:jättän\w+|tehnyt|teki|jätti|esitti|ehdotti)\s+"
     rf"{_SECONDED}"
     r"(?:seuraava\w*\s+)?\w*(?:muutos|vasta|palautus|evästys|pöydällepano|lisäys)))",
-    re.S,
+    re.DOTALL,
 )
 
 # "…ne, jotka kannattavat Jenny Mäkisen vastaehdotusta…" — the order sentence names the
@@ -453,7 +453,7 @@ _PROPOSAL_GENITIVE_RE = re.compile(
 
 def _proposal_kind(noun: str) -> str | None:
     for kind, pattern in _PROPOSAL_KINDS:
-        if re.search(pattern, noun, re.I):
+        if re.search(pattern, noun, re.IGNORECASE):
             return kind
     return None
 
@@ -546,7 +546,7 @@ _NE = r"(?:ne|he),?"
 _ORDER_RE = re.compile(
     rf"{_NE}\s+{_JOTKA}\s+{_SUPPORT}\s+(?P<a>.{{3,170}}?)\s*,?\s*{_AANESTAA}\s+JAA\b"
     rf".{{0,80}}?{_NE}\s+{_JOTKA}\s+{_SUPPORT}\s+(?P<b>.{{3,170}}?)\s*,?\s*{_AANESTAA}\s+EI\b",
-    re.I | re.S,
+    re.IGNORECASE | re.DOTALL,
 )
 
 # Only an explicit marker may normalize a side. Anything else stays "other" — never inferred.
@@ -558,18 +558,18 @@ _BASE_PROPOSAL_RE = re.compile(
     # Espoo's äänestyslista header abbreviates the base proposal to "Kh" (kaupunginhallituksen
     # ehdotus, in valtuusto) or "Pohja" (in hallitus).
     r"|\bkh\b|\bpohja\b",
-    re.I,
+    re.IGNORECASE,
 )
-_PROCEDURAL_SIDE_RE = re.compile(r"jatkok[aä]sittely|pöydä|pöydel|palaut", re.I)
+_PROCEDURAL_SIDE_RE = re.compile(r"jatkok[aä]sittely|pöydä|pöydel|palaut", re.IGNORECASE)
 _COUNTER_SIDE_RE = re.compile(
-    r"vastaehdot|vastaesity|muutosehdot|muutosesity|lisäys|hylkäy", re.I
+    r"vastaehdot|vastaesity|muutosehdot|muutosesity|lisäys|hylkäy", re.IGNORECASE
 )
 # An evästys vote accepts or rejects an instruction to the preparers: procedural in form,
 # substantive in content, which is why it gets a side kind of its own rather than "other".
-_EVASTYS_SIDE_RE = re.compile(r"evästy", re.I)
+_EVASTYS_SIDE_RE = re.compile(r"evästy", re.IGNORECASE)
 
 # "Pohjaehdotus sai enemmän ääniä ja voitti." — states the outcome in the minutes' own words.
-_WINNER_RE = re.compile(r"([^.]{3,120}?)\s+sai\s+enemmän\s+ääniä\s+ja\s+voitti", re.I)
+_WINNER_RE = re.compile(r"([^.]{3,120}?)\s+sai\s+enemmän\s+ääniä\s+ja\s+voitti", re.IGNORECASE)
 
 # "Äänestyksessä annettiin 41 JAA ääntä ja 10 EI ääntä." The tally sentence follows its own
 # order sentence, and `parse_votes` built each vote's `totals` from that same sentence — which
@@ -582,7 +582,7 @@ _COUNT_END = r"(?:\b|(?=ääntä|äänt))"
 _TALLY_RE = re.compile(
     rf"annettiin\s+(\d+)\s*JAA{_COUNT_END}[^()\d]{{0,40}}?(?:\([^)]*\)[^()\d]{{0,20}}?)?"
     rf"(\d+)\s*EI{_COUNT_END}",
-    re.I | re.S,
+    re.IGNORECASE | re.DOTALL,
 )
 
 # "Vastaehdotuksen kaikkia kohtia ei hyväksytty yksimielisesti, joten puheenjohtaja ilmoitti
@@ -592,7 +592,7 @@ _TALLY_RE = re.compile(
 _EACH_POINT_RE = re.compile(
     r"[^.]*(?:[aä]{2}nestett[aä]v[aä]\s+erikseen|[aä]{2}nestet[aä]{2}n\s+erikseen"
     r"|jokaisesta\s+kohdasta|kustakin\s+kohdasta|kohdittain)[^.]*\.",
-    re.I,
+    re.IGNORECASE,
 )
 
 # A procedural move's stated reason. `palautus valmisteluun evästyksin` is the dominant form,
@@ -600,7 +600,7 @@ _EACH_POINT_RE = re.compile(
 _RATIONALE_RE = re.compile(
     r"[^.]*(?:evästy\w*|palaut\w*|valmisteluun|lisäselvity\w*|pöydäll\w*|pöydä\w*\s+pano\w*)"
     r"[^.]*\.",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -803,7 +803,7 @@ _HISTORY_SPLIT_RE = re.compile(r"\bPäätöshistoria\b|\bBeslutshistoria\b")
 
 # --- initiatives (valtuustoaloitteet) ------------------------------------
 
-_ALOITE_REF = re.compile(r"aloit\w*\s+(\d+)\s*[/⁄]\s*(\d{4})", re.I)
+_ALOITE_REF = re.compile(r"aloit\w*\s+(\d+)\s*[/⁄]\s*(\d{4})", re.IGNORECASE)
 # Ordered so more specific patterns win; matched against the proposer window.
 _GROUP_PATTERNS = [
     ("vihr", r"Vihre"),
@@ -819,7 +819,7 @@ _GROUP_PATTERNS = [
 ]
 _NAME = r"[A-ZÅÄÖ][\wåäö-]+ [A-ZÅÄÖ][\wåäö-]+"
 _PROPOSER_NAME = re.compile(rf"(?:Valtuutettu|Kunnanvaltuutettu|/)\s*({_NAME})|({_NAME})\s*$")
-_FILED = re.compile(r"jätt(?:i|ivät|äneet)\s+(?:(?:kunnan)?valtuuston|kokouksessa|seuraava)", re.I)
+_FILED = re.compile(r"jätt(?:i|ivät|äneet)\s+(?:(?:kunnan)?valtuuston|kokouksessa|seuraava)", re.IGNORECASE)
 
 
 def _party_from_window(window: str) -> str | None:
@@ -828,7 +828,7 @@ def _party_from_window(window: str) -> str | None:
     # (zero windows with ≥2 party keywords). A municipality with co-signed cross-party
     # initiatives would need a proximity-based tiebreak (nearest "valtuustoryhmä") instead.
     for code, pattern in _GROUP_PATTERNS:
-        if re.search(pattern, window, re.I):
+        if re.search(pattern, window, re.IGNORECASE):
             return code
     return None
 
@@ -838,7 +838,7 @@ def parse_initiative(text: str, title: str) -> dict | None:
     minutes name a valtuustoryhmä or party — the proposing party. Returns None if the item
     isn't an initiative. `party` may be None (proposer given only by name → resolve via roster)."""
     ref_m = _ALOITE_REF.search(title or "")
-    if not (ref_m or re.search(r"aloit", title or "", re.I)):
+    if not (ref_m or re.search(r"aloit", title or "", re.IGNORECASE)):
         return None
     ref = f"{ref_m.group(1)}/{ref_m.group(2)}" if ref_m else None
 
@@ -868,12 +868,12 @@ def parse_initiative(text: str, title: str) -> dict | None:
 # which makes it the same class of evidence as an initiative, and unlike a vote it needs no
 # äänestysjärjestys to interpret.
 _DISSENT_CLAUSE = r"(?:jätti|jättivät|jättänyt)\s+(?:päätöksestä\s+)?eriäv\w+\s+mielipite\w+"
-_DISSENT_RE = re.compile(rf"([^.]{{0,220}}?)\s*{_DISSENT_CLAUSE}", re.I)
+_DISSENT_RE = re.compile(rf"([^.]{{0,220}}?)\s*{_DISSENT_CLAUSE}", re.IGNORECASE)
 # The clause alone, as a prefilter. `_DISSENT_RE` tries its lazy 220-char window at every
 # position, so a long text costs ~220 steps per character even when it holds no dissent; a
 # KTweb item is a whole PDF. Every `_DISSENT_RE` match ends in a clause match, so a text the
 # clause does not match has no dissent, and skipping it changes no result.
-_DISSENT_CLAUSE_RE = re.compile(_DISSENT_CLAUSE, re.I)
+_DISSENT_CLAUSE_RE = re.compile(_DISSENT_CLAUSE, re.IGNORECASE)
 
 
 # Role words that precede a filer's name. A two-capitalised-words match would otherwise swallow
@@ -913,7 +913,7 @@ def parse_dissents(text: str | None) -> list[dict]:
         window = re.sub(r"\s+", " ", m.group(1)).strip()
         if not window:
             continue
-        parties = [code for code, pattern in _GROUP_PATTERNS if re.search(pattern, window, re.I)]
+        parties = [code for code, pattern in _GROUP_PATTERNS if re.search(pattern, window, re.IGNORECASE)]
         out.append(
             {
                 "window": window[-200:],

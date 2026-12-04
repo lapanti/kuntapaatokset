@@ -23,11 +23,11 @@ import re
 from .roster import normalize
 
 GRID_HEADER_RE = re.compile(
-    r"^(?P<line>\s*Jäsen\s{2,}Varajäsen\s{2,}JAA\s{2,}EI\s{2,}TYHJÄ\s{2,}POISSA)\s*$", re.M
+    r"^(?P<line>\s*Jäsen\s{2,}Varajäsen\s{2,}JAA\s{2,}EI\s{2,}TYHJÄ\s{2,}POISSA)\s*$", re.MULTILINE
 )
-_TOTAL_RE = re.compile(r"^(?P<line>\s*Yhteensä\b.*)$", re.M)
-_LEGEND_RE = re.compile(r"^\s*(?P<side>JAA|EI)\s*=\s*(?P<label>\S.*?)\s*$", re.M)
-_ROLE_RE = re.compile(r",?\s*\b(?:v?pj|puheenjohtaja|varapuheenjohtaja)\.?\s*$", re.I)
+_TOTAL_RE = re.compile(r"^(?P<line>\s*Yhteensä\b.*)$", re.MULTILINE)
+_LEGEND_RE = re.compile(r"^\s*(?P<side>JAA|EI)\s*=\s*(?P<label>\S.*?)\s*$", re.MULTILINE)
+_ROLE_RE = re.compile(r",?\s*\b(?:v?pj|puheenjohtaja|varapuheenjohtaja)\.?\s*$", re.IGNORECASE)
 _CELLS_RE = re.compile(r"\S+(?: \S+)*")
 _OUTCOMES = ("jaa", "ei", "tyhja", "poissa")
 

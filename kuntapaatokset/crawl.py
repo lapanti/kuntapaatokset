@@ -14,10 +14,10 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
-
-import requests
 from pathlib import Path
 from urllib.parse import urljoin
+
+import requests
 
 from . import cloudnc, ktweb, prosevotes, seatgrid
 from .config import Municipality
@@ -315,7 +315,7 @@ def apply_item(
                 votes.append(tv)
             item["votes"] = votes
     item["proposals"] = _attribute_proposals(parsed["proposals"], roster)
-    if re.search(r"aloit", item.get("title") or "", re.I):
+    if re.search(r"aloit", item.get("title") or "", re.IGNORECASE):
         initiative = parse_initiative(parsed["text"], item["title"])
         if initiative:
             item["initiative"] = initiative

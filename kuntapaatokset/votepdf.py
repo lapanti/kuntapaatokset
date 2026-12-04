@@ -46,7 +46,7 @@ import subprocess
 VOTE_ATTACHMENT_RE = re.compile(
     r"^Äänestys(?:lista|listat|raportti|tulosraportti|tiedot)?\b"
     r"|äänestys(?:lista|listat|raportti|tulosraportti)\b|\bäänestykset\b|äänestysliite",
-    re.I,
+    re.IGNORECASE,
 )
 
 # One per vote, always present; the block anchor. "Äänestys:" / "1. Äänestys:" is printed only
@@ -65,10 +65,10 @@ _SECTION_RE = re.compile(r"§\s*(\d+)")
 # `\f`: a page break lands as a form feed at the start of the line that opens the next vote.
 _HEADER_LINE_RE = re.compile(
     r"^[ \t\f]*(?:\d+\.\s*)?(?:Äänestys:\s*)?(?P<line>[^/\n]*\bJaa:?\b[^/\n]*/[^\n]*\bEi:?\b[^\n]*)$",
-    re.M | re.I,
+    re.MULTILINE | re.IGNORECASE,
 )
-_JAA_WORD = re.compile(r"^Jaa:?\s*|\s*Jaa:?$", re.I)
-_EI_WORD = re.compile(r"^Ei:?\s*|\s*Ei:?$", re.I)
+_JAA_WORD = re.compile(r"^Jaa:?\s*|\s*Jaa:?$", re.IGNORECASE)
+_EI_WORD = re.compile(r"^Ei:?\s*|\s*Ei:?$", re.IGNORECASE)
 
 
 def _header_labels(line: str) -> tuple[str, str] | None:
@@ -97,7 +97,7 @@ _TOTAL_SHAPES = (
 # when none of the parenthesised or unlabelled shapes is found.
 _FREE_LABEL_SHAPE = len(_TOTAL_SHAPES) - 1
 _TOTAL_RE = {
-    key: [re.compile(shape.format(w=word), re.M) for shape in _TOTAL_SHAPES]
+    key: [re.compile(shape.format(w=word), re.MULTILINE) for shape in _TOTAL_SHAPES]
     for key, word in (("jaa", "Jaa"), ("ei", "Ei"), ("tyhja", "Tyhjä"))
 }
 
@@ -130,7 +130,7 @@ _VOTERS_START = "Äänet äänestäjittäin"
 # hyväksytä)", which may wrap or share its line with the page number ("Ei (toivomus    1/ 2"),
 # so anything from an opening parenthesis on is allowed after the outcome.
 _VOTER_RE = re.compile(
-    r"^\s*(?P<name>\S.*?)\s+(?P<outcome>Jaa|Ei|Tyhjä)(?:\s+\(.*)?\s*$", re.M
+    r"^\s*(?P<name>\S.*?)\s+(?P<outcome>Jaa|Ei|Tyhjä)(?:\s+\(.*)?\s*$", re.MULTILINE
 )
 _PAREN_RE = re.compile(r"\s*\(.*$")
 # A voter whose outcome wraps past a page footer: "Vuornos Henrik      1 / 2jatketaan)" then
@@ -147,11 +147,11 @@ def is_vote_attachment(title: str | None) -> bool:
 # 28.04.2026", Vantaa "Kokous:   Kaupunginhallituksen kokous 25.4.2022" and
 # "Meeting:   Kaupunginvaltuuston kokous 27.2.2023".
 _REPORT_MEETING_RE = re.compile(
-    r"^\s*(?:Kokous|Meeting):?\s+\S.*?\b(\d{1,2}\.\d{1,2}\.\d{4})\s*$", re.M
+    r"^\s*(?:Kokous|Meeting):?\s+\S.*?\b(\d{1,2}\.\d{1,2}\.\d{4})\s*$", re.MULTILINE
 )
 # The seat grid's heading: "KAUPUNKIKULTTUURILAUTAKUNNAN KOKOUS 12.10.2021 asia 7 / § 7, …",
 # "VAPAA-AJAN LAUTAKUNNAN KOKOUS 17.8.2021 § 8" — the hallitus attaches a lautakunta's grid.
-_GRID_MEETING_RE = re.compile(r"^\s*[A-ZÅÄÖ-]+(?: [A-ZÅÄÖ-]+)* KOKOUS (\d{1,2}\.\d{1,2}\.\d{4})\b", re.M)
+_GRID_MEETING_RE = re.compile(r"^\s*[A-ZÅÄÖ-]+(?: [A-ZÅÄÖ-]+)* KOKOUS (\d{1,2}\.\d{1,2}\.\d{4})\b", re.MULTILINE)
 
 
 def report_meeting_date(text: str) -> str | None:
@@ -237,15 +237,15 @@ _OUTCOME_WORDS = {
 }
 _OUTCOME_RE = re.compile(
     r"^\s*(" + "|".join(sorted(map(re.escape, _OUTCOME_WORDS), key=len, reverse=True)) + r")\s*$",
-    re.I,
+    re.IGNORECASE,
 )
-_YES_BUTTON_RE = re.compile(r"^\s*(?:Kyllä|Yes)\b", re.I | re.M)
+_YES_BUTTON_RE = re.compile(r"^\s*(?:Kyllä|Yes)\b", re.IGNORECASE | re.MULTILINE)
 # Page furniture seen in Vantaa reports wherever a page breaks: the report title and the
 # meeting line ("Kaupunginhallituksen kokous 9.5.2022").
 _FURNITURE_RE = re.compile(
     r"^\s*(?:Meeting Report|Äänestys\s*Raportti|Voting Details|Äänestyksen tiedot"
     r"|\S.*\bkokous\s+\d{1,2}\.\d{1,2}\.\d{4})\s*$",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -253,7 +253,7 @@ def _heading_re(heading: str) -> re.Pattern:
     """A section heading, matched case-insensitively and with any spacing: reports print both
     "Henkilökohtaiset Äänestys tulokset" and "Henkilökohtaiset Äänestystulokset"."""
     chars = [re.escape(c) for c in re.sub(r"\s+", "", heading)]
-    return re.compile(r"\s*".join(chars), re.I)
+    return re.compile(r"\s*".join(chars), re.IGNORECASE)
 
 
 def _find(block: str, headings: tuple[str, ...]) -> tuple[int, int]:
@@ -271,13 +271,13 @@ _REPORT_LONE_NAME_RE = re.compile(r"^\s*(?P<name>[A-ZÅÄÖ][\wåäö'-]*(?:\s+[
 _REPORT_PARTY_ONLY_RE = re.compile(r"^\s+(?P<party>[a-zåäö][\wåäö.-]*)\s*$")
 # Headings that end an outcome's list: the names under them did not vote. DNPV = did not vote.
 _REPORT_CLOSER_RE = re.compile(
-    r"^\s*(?:Not Voted|Ei äänestänyt|Ei äänestäneet|Poissa|Absent|DNPV)\b", re.I
+    r"^\s*(?:Not Voted|Ei äänestänyt|Ei äänestäneet|Poissa|Absent|DNPV)\b", re.IGNORECASE
 )
-_PAGE_NUMBER_RE = re.compile(r"^\s*(?:Sivu|Page)\s+\d+\s*(?:/|of)\s*\d+\s*$", re.I)
+_PAGE_NUMBER_RE = re.compile(r"^\s*(?:Sivu|Page)\s+\d+\s*(?:/|of)\s*\d+\s*$", re.IGNORECASE)
 # The next vote's preamble, which in the Finnish layout precedes its mark and so ends the
 # current block: no voter is read past it.
 _REPORT_PREAMBLE_RE = re.compile(
-    r"^\s*(?:Äänestyksen tiedot|Voting Details|Kokous:|Meeting:|Aiheen nimi:|Agenda name:)", re.I
+    r"^\s*(?:Äänestyksen tiedot|Voting Details|Kokous:|Meeting:|Aiheen nimi:|Agenda name:)", re.IGNORECASE
 )
 
 
@@ -314,14 +314,14 @@ def _parse_vote_report(text: str, vocab: dict) -> list[dict]:
     mark = vocab["mark"]
     header_re = re.compile(
         # A prefix may precede the order: "Äänestyksen nimi:  Asia 24 JAA=hyväksyminen EI=hylkäys".
-        rf"{re.escape(mark)}[^\n]*?\bJAA\s*=\s*(?P<a>[^\n]*?)\s+EI\s*=\s*(?P<b>[^\n]*?)\s*$", re.M
+        rf"{re.escape(mark)}[^\n]*?\bJAA\s*=\s*(?P<a>[^\n]*?)\s+EI\s*=\s*(?P<b>[^\n]*?)\s*$", re.MULTILINE
     )
     section_re = re.compile(rf"{re.escape(vocab['section'])}[^\n]*?§\s*(\d+)")
     words_by_key: dict[str, list[str]] = {}
     for word, key in _OUTCOME_WORDS.items():
         words_by_key.setdefault(key, []).append(re.escape(word))
     total_re = {
-        key: re.compile(rf"^\s*(?:{'|'.join(words)})\s+(\d+)\b", re.M | re.I)
+        key: re.compile(rf"^\s*(?:{'|'.join(words)})\s+(\d+)\b", re.MULTILINE | re.IGNORECASE)
         for key, words in words_by_key.items()
     }
     # Every page repeats the report's title lines ("Meeting Report", "Äänestys Raportti", the

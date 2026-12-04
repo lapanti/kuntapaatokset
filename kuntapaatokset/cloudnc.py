@@ -52,7 +52,7 @@ def _text(fragment: str) -> str:
 # --- bodies ------------------------------------------------------------------------------
 
 # The index links bodies relatively ("Toimielimet/Aluehallitus"), other pages absolutely.
-_BODY_LINK_RE = re.compile(rf'href="(?:/{LANG}/)?Toimielimet/([^"/#?]+)"[^>]*>(.*?)</a>', re.S)
+_BODY_LINK_RE = re.compile(rf'href="(?:/{LANG}/)?Toimielimet/([^"/#?]+)"[^>]*>(.*?)</a>', re.DOTALL)
 
 
 def parse_bodies(page: str) -> list[dict]:
@@ -66,7 +66,7 @@ def parse_bodies(page: str) -> list[dict]:
 
 # --- body page -----------------------------------------------------------------------------
 
-_H1_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.S)
+_H1_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.DOTALL)
 
 
 def meeting_links(page: str, body_slug: str) -> list[str]:
@@ -76,7 +76,7 @@ def meeting_links(page: str, body_slug: str) -> list[str]:
     portal itself can then serve only one of them. That is reported, with both labels, rather
     than resolved: the other meeting is not reachable through this listing."""
     rx = re.compile(
-        rf'href="(/{LANG}/Toimielimet/{re.escape(body_slug)}/Kokous_[^"]+)"[^>]*>(.*?)</a>', re.S
+        rf'href="(/{LANG}/Toimielimet/{re.escape(body_slug)}/Kokous_[^"]+)"[^>]*>(.*?)</a>', re.DOTALL
     )
     labels: dict[str, set[str]] = {}
     for path, label in rx.findall(page):
@@ -94,10 +94,10 @@ def meeting_links(page: str, body_slug: str) -> list[str]:
 # --- meeting page --------------------------------------------------------------------------
 
 # "Aluevaltuusto, kokous 9.12.2024"
-_MEETING_H1_RE = re.compile(r"^(?P<body>.+?),\s*kokous\s+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})", re.I)
-_DOCTYPE_RE = re.compile(r"<h2[^>]*>\s*(Pöytäkirja|Esityslista)\b", re.I)
+_MEETING_H1_RE = re.compile(r"^(?P<body>.+?),\s*kokous\s+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})", re.IGNORECASE)
+_DOCTYPE_RE = re.compile(r"<h2[^>]*>\s*(Pöytäkirja|Esityslista)\b", re.IGNORECASE)
 _ITEM_LINK_RE = re.compile(
-    rf'href="/{LANG}/content/(?P<item>\d+)/(?P<meeting>\d+)"[^>]*>(?P<title>.*?)</a>', re.S
+    rf'href="/{LANG}/content/(?P<item>\d+)/(?P<meeting>\d+)"[^>]*>(?P<title>.*?)</a>', re.DOTALL
 )
 _ORDINAL_RE = re.compile(r"^§\s*(\d+)\s*(.*)$")
 
@@ -148,8 +148,8 @@ _PANEL_START_RE = re.compile(r'<div id="Content_Content_(pnl\w+)"')
 _HISTORY_DESCRIPTION_RE = re.compile(
     r'<div id="Content_Content_ucTopicHistory\w*_pnlHistoryDescription_\d+"'
 )
-_HEADING_RE = re.compile(r"^\s*<h3[^>]*>.*?</h3>", re.S)
-_DIV_TAG_RE = re.compile(r"<(/?)div\b[^>]*>", re.I)
+_HEADING_RE = re.compile(r"^\s*<h3[^>]*>.*?</h3>", re.DOTALL)
+_DIV_TAG_RE = re.compile(r"<(/?)div\b[^>]*>", re.IGNORECASE)
 
 
 def _div_inner(page: str, start: int) -> str:
@@ -185,9 +185,9 @@ def history_description(page: str) -> str | None:
 
 # "Liitteet", "Liitteet suomeksi", "Oheismateriaali", …
 _ATTACHMENT_BLOCK_RE = re.compile(
-    r"<h2>\s*(Liitteet|Oheismateriaali)[^<]*</h2>(.*?)(?=<h2>|$)", re.S
+    r"<h2>\s*(Liitteet|Oheismateriaali)[^<]*</h2>(.*?)(?=<h2>|$)", re.DOTALL
 )
-_ATTACHMENT_LINK_RE = re.compile(r'<a href="(/download/[^"]+)"[^>]*>(.*?)</a>', re.S)
+_ATTACHMENT_LINK_RE = re.compile(r'<a href="(/download/[^"]+)"[^>]*>(.*?)</a>', re.DOTALL)
 _SIZE_RE = re.compile(r"\(([^()]*?(?:kt|Mt|kB|MB)[^()]*)\)")
 
 
@@ -210,7 +210,9 @@ def parse_attachments(page: str) -> list[dict]:
 
 def parse_item(page: str) -> dict:
     """The same dict `parse.parse_item` builds from a Dynasty page, from a CloudNC item page."""
-    from . import cloudncvotes  # the roll-call reader; separate because its formats are many
+    from . import (
+        cloudncvotes,  # the roll-call reader; separate because its formats are many
+    )
 
     raw = panels(page)
     if "selostus" not in raw:

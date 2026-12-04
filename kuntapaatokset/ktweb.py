@@ -76,8 +76,8 @@ def meetings_url(muni: Municipality, body_id: str, since: str, until: str) -> st
 
 # --- bodies (pk_tek_tweb.htm) -----------------------------------------------------------
 
-_SELECT_RE = re.compile(r'<select[^>]+name="kirjaamo"[^>]*>(.*?)</select>', re.S | re.I)
-_OPTION_RE = re.compile(r'<option[^>]*value="(\d+)"[^>]*>(.*?)</option>', re.S | re.I)
+_SELECT_RE = re.compile(r'<select[^>]+name="kirjaamo"[^>]*>(.*?)</select>', re.DOTALL | re.IGNORECASE)
+_OPTION_RE = re.compile(r'<option[^>]*value="(\d+)"[^>]*>(.*?)</option>', re.DOTALL | re.IGNORECASE)
 
 
 def parse_bodies(page: str) -> list[dict]:
@@ -97,7 +97,7 @@ def parse_bodies(page: str) -> list[dict]:
 _MEETING_ROW_RE = re.compile(
     r'<tr class="data\d">\s*<td class="data"\s*>(?P<body>.*?)</td>\s*'
     r'<td class="data"\s*><a\s+href="[^"]*pk_asil_tweb\.htm\?bid=(?P<bid>\d+)"[^>]*>(?P<when>.*?)</a>',
-    re.S | re.I,
+    re.DOTALL | re.IGNORECASE,
 )
 
 
@@ -119,15 +119,15 @@ def parse_body_page(page: str) -> dict:
 _CAPTION_RE = re.compile(
     r"Kokouksen tiedot:\s*(?P<body>.+?),\s*(?P<doctype>Pöytäkirja|Esityslista)\s+"
     r"(?P<date>\d{1,2}\.\d{1,2}\.\d{4})",
-    re.S,
+    re.DOTALL,
 )
 _ITEM_ROW_RE = re.compile(
     r'<tr class="data\d">\s*<td class="data"\s*>(?P<ordinal>.*?)</td>\s*'
     r'<td class="data"\s*><a\s+href="[^"]*fileshow\?doctype=3&(?:amp;)?docid=(?P<docid>\d+)[^"]*"[^>]*>'
     r'(?P<title>.*?)</a>(?P<rest>.*?)</td>\s*<td class="data"\s*>(?P<attn>.*?)</td>',
-    re.S | re.I,
+    re.DOTALL | re.IGNORECASE,
 )
-_ATTN_LINK_RE = re.compile(r"pk_attn_tweb\.htm\?id=(\d+)", re.I)
+_ATTN_LINK_RE = re.compile(r"pk_attn_tweb\.htm\?id=(\d+)", re.IGNORECASE)
 
 
 _iso_date = dynasty.iso_date
@@ -184,7 +184,7 @@ def parse_meeting(muni: Municipality, page: str) -> dict:
 
 _ATTACHMENT_RE = re.compile(
     r'<a\s+href="[^"]*fileshow\?doctype=3&(?:amp;)?docid=(\d+)(?:&(?:amp;)?version=(\d+))?"[^>]*>(.*?)</a>',
-    re.S | re.I,
+    re.DOTALL | re.IGNORECASE,
 )
 
 
@@ -209,7 +209,7 @@ def item_text(data: bytes) -> str:
     if data[:5] == b"%PDF-":
         text = pdf_text(data)
     else:
-        m = re.search(rb"""charset=["']?\s*([A-Za-z0-9_-]+)""", data[:2048], re.I)
+        m = re.search(rb"""charset=["']?\s*([A-Za-z0-9_-]+)""", data[:2048], re.IGNORECASE)
         encoding = m.group(1).decode("ascii", "ignore") if m else "utf-8"
         text = dynasty.to_text(data.decode(encoding, errors="replace"))
     text = text.replace("\f", "\n")
@@ -231,7 +231,7 @@ def item_text(data: bytes) -> str:
 # 16.12.2024 30" (3056371).
 _STAGE_RE = re.compile(
     r"^[ \t]*(?P<body>[A-ZÅÄÖ][^\n§]{2,80}?)[ \t]+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})(?:[ \t]+§?[ \t]*(?P<n>\d+))?[ \t]*$",
-    re.M,
+    re.MULTILINE,
 )
 
 # Section labels at the start of a line, either alone on it or followed by a colon. The
@@ -260,7 +260,7 @@ _LABELS: list[tuple[str, str | None]] = [
 ]
 _LABEL_RE = re.compile(
     r"^[ \t]*(?P<label>" + "|".join(f"(?:{p})" for p, _ in _LABELS) + r")(?=[ \t]*$|[ \t]*:|:)",
-    re.M,
+    re.MULTILINE,
 )
 _LABEL_KEYS = [(re.compile(rf"^{p}$"), key) for p, key in _LABELS]
 _SV_LABELS = {"Behandling", "Beslut", "Bilagor", "förslag"}
@@ -332,7 +332,7 @@ _INLINE_VOTE_RE = re.compile(
     rf"annettiin\s+{_COUNT}\s+jaa\s*-?\s*ään\w*{_VOTERS}"
     rf"(?:\s*,\s*|\s+ja\s+){_COUNT}\s+ei\s*-?\s*ään\w*{_VOTERS}"
     rf"(?:(?:\s*,\s*|\s+ja\s+){_COUNT}\s+tyhj\w*(?:\s*-?\s*ään\w*)?{_VOTERS})?",
-    re.I,
+    re.IGNORECASE,
 )
 # The label-first form, Sosiaali- ja terveyslautakunta 2021: "JAA-ääniä annettiin 9 (Orpana, …)
 # ja Ei-ääniä 4 (Ibrahim, …)".
@@ -341,7 +341,7 @@ _INLINE_VOTE_LABEL_FIRST_RE = re.compile(
     rf"jaa\s*-?\s*ään\w*\s+annettiin\s+{_COUNT}{_VOTERS}"
     rf"{_SEP}ei\s*-?\s*ään\w*(?:\s+annettiin)?\s+{_COUNT}{_VOTERS}"
     rf"(?:{_SEP}tyhj\w*(?:\s*-?\s*ään\w*)?(?:\s+annettiin)?\s+{_COUNT}{_VOTERS})?",
-    re.I,
+    re.IGNORECASE,
 )
 # The sides named instead of JAA/EI, Tarkastuslautakunta 9.4.2025: "Pohjaesitys sai 9 ääntä
 # (Kaimio, …) ja muutosesitys 3 ääntä (Ahokas, …)". The minutes define the two sides by name, so
@@ -349,7 +349,7 @@ _INLINE_VOTE_LABEL_FIRST_RE = re.compile(
 _NAMED_SIDES_RE = re.compile(
     rf"(?P<a>Pohja(?:esitys|ehdotus))\s+sai\s+{_COUNT}\s+ään\w*{_VOTERS}{_SEP}"
     rf"(?P<b>(?:[\wåäö-]+\s+){{0,3}}?(?:muutos|vasta)(?:esitys|ehdotus))(?:\s+sai)?\s+{_COUNT}\s+ään\w*{_VOTERS}",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -477,7 +477,7 @@ def _foreign_fallback(text: str, meeting: dict) -> bool:
     date, body = meeting.get("date"), meeting.get("body")
     if not headers or not date or not body or any(_iso_date(h.group("date")) == date for h in headers):
         return False
-    key = lambda s: re.sub(r"\W+", "", s).lower()  # noqa: E731
+    key = lambda s: re.sub(r"\W+", "", s).lower()
     return key(headers[-1].group("body")) != key(body)
 
 
@@ -532,10 +532,10 @@ def parse_item(text: str, meeting: dict, attachments: list[dict] | None) -> dict
 # the "Kooste" PDF, which bundles every attachment (tens to hundreds of MB) and is not read.
 
 _COVER_ROW_RE = re.compile(
-    r'fileshow\?doctype=3&(?:amp;)?docid=(\d+)[^"]*"[^>]*>\s*Pöytäkirjan kansilehti\s*<', re.I
+    r'fileshow\?doctype=3&(?:amp;)?docid=(\d+)[^"]*"[^>]*>\s*Pöytäkirjan kansilehti\s*<', re.IGNORECASE
 )
 _PARTICIPANTS_START_RE = re.compile(r"^\s*Osallistujat\b")
-_HAS_PARTICIPANTS_RE = re.compile(r"^\s*Osallistujat\b", re.M)
+_HAS_PARTICIPANTS_RE = re.compile(r"^\s*Osallistujat\b", re.MULTILINE)
 _PARTICIPANTS_END_RE = re.compile(
     r"^\s*(?:Kokouksen laillisuus|Allekirjoitukset|Käsitellyt asiat|Pöytäkirjan tarkastus)\b"
 )
@@ -549,7 +549,7 @@ _PERSON_RE = re.compile(
     r"(?:\s*,\s*(?P<role>.*?))?(?:\s+(?P<mark>[xX-]))?\s*$"
 )
 # "x", "x (klo 16.40–20.19, §:t 3–17)", or only the times attended: "klo 17.00–18.24,".
-_PRESENT_RE = re.compile(r"^(?:x(?:\s|\(|$)|klo\s+\d{1,2}[.:]\d{2}|\d{1,2}[.:]\d{2}\s*[–-])", re.I)
+_PRESENT_RE = re.compile(r"^(?:x(?:\s|\(|$)|klo\s+\d{1,2}[.:]\d{2}|\d{1,2}[.:]\d{2}\s*[–-])", re.IGNORECASE)
 _PRESENCE_HEADERS = {"läsnä", "paikalla"}
 _COLUMN_ROLES = {
     "jäsenet": "jäsen",
@@ -577,7 +577,7 @@ def cover_docid(agenda_page: str) -> str | None:
 # linearised, so the crawl reads a prefix of the stream, and `prefix_pdf` rebuilds a PDF from
 # the complete objects in it plus a page tree of its own.
 _KOOSTE_RE = re.compile(
-    r'Kooste \(PDF\)\s*»\s*<a\s+href="[^"]*fileshow\?doctype=3&(?:amp;)?docid=(\d+)', re.I
+    r'Kooste \(PDF\)\s*»\s*<a\s+href="[^"]*fileshow\?doctype=3&(?:amp;)?docid=(\d+)', re.IGNORECASE
 )
 KOOSTE_PREFIXES = (2_097_152, 8_388_608)  # bytes; the larger one only when the first lacks it
 _KOOSTE_ROWS: dict[str, list[tuple[str, str]]] = {}  # parsed rows per prefix cache key
@@ -655,7 +655,8 @@ def kooste_text(data: bytes) -> str:
     """The opening pages of a Kooste prefix as layout text; "" when nothing is readable."""
     pdf = prefix_pdf(data)
     proc = subprocess.run(
-        ["pdftotext", "-layout", "-l", str(_KOOSTE_PAGES), "-", "-"], input=pdf, capture_output=True
+        ["pdftotext", "-layout", "-l", str(_KOOSTE_PAGES), "-", "-"], input=pdf, capture_output=True,
+        check=False,
     )
     return proc.stdout.decode("utf-8", errors="replace").replace("\f", "\n")
 

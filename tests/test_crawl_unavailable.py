@@ -56,9 +56,9 @@ class UnavailableItemTest(unittest.TestCase):
         self.assertEqual(written["items"][0]["unavailable"], "HTTP 404")
 
     def test_other_http_errors_still_raise(self):
-        with mock.patch.object(crawl, "engine_for", lambda m: FakeEngine(500)):
-            with self.assertRaises(requests.HTTPError):
-                crawl.crawl_meeting(MUNI, self.fetcher, "7", body="Jaosto")
+        with (mock.patch.object(crawl, "engine_for", lambda m: FakeEngine(500)),
+              self.assertRaises(requests.HTTPError)):
+            crawl.crawl_meeting(MUNI, self.fetcher, "7", body="Jaosto")
 
 
 if __name__ == "__main__":

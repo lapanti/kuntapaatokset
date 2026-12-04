@@ -15,7 +15,7 @@ from pathlib import Path
 import requests
 
 # The charset the document declares about itself, read from the raw bytes before decoding.
-_META_CHARSET_RE = re.compile(rb"""charset=["']?\s*([A-Za-z0-9_-]+)""", re.I)
+_META_CHARSET_RE = re.compile(rb"""charset=["']?\s*([A-Za-z0-9_-]+)""", re.IGNORECASE)
 
 DEFAULT_USER_AGENT = (
     "kuntapaatokset/0.1 (municipal-decision research; contact: lauri@laurilavanti.fi)"
