@@ -200,7 +200,9 @@ def _split_names(chunk: str) -> list[str]:
     period. Names appear as "Sukunimi Etunimi" or "Etunimi Sukunimi"; the roster matches both."""
     chunk = re.sub(r"\([^)]*\)", " ", chunk)              # drop per-voter annotations
     chunk = re.split(r"\bPoissa\b", chunk, maxsplit=1)[0]  # drop absentee list
-    chunk = re.split(r"\.\s", chunk, maxsplit=1)[0]        # drop narrative after the list
+    # Drop narrative after the list-ending period, but not at a middle initial: "Pekka M.
+    # Sinisalo" would otherwise end the list and drop every voter after him.
+    chunk = re.split(r"(?<![\s,][A-ZÅÄÖ])\.\s", chunk, maxsplit=1)[0]
     names = []
     for part in re.split(r"[,;]|\s+ja\s+", chunk):
         name = re.sub(r"\s+", " ", part).strip(" :;,.\t")
