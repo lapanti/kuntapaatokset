@@ -27,7 +27,14 @@ What is computed and what is not:
   majority, same side as the winner).
 - `proposals[].outcome` is read from the handling text after the proposal: "… hyväksyttiin /
   kannatettiin yksimielisesti" → `adopted_unanimously`, "raukesi" → `lapsed`, a round whose
-  order sentence names the person's proposal → `won_vote` / `lost_vote`, else `unknown`.
+  order sentence names the person's proposal → `won_vote` / `lost_vote`, else `unknown`. Every
+  round naming the proposal is read up to the one it loses: the outcome is the last such round,
+  and `evidence.rounds` lists them all when there are several (a counter-proposal that wins
+  round 1 can still lose round 2).
+- `seconded` lists other members' proposals whose `seconders` name the person, with the same
+  outcome reading; a seconded proposal is never one of the person's `proposals`.
+- `initiatives[].named_as` is `proposer` (the initiative's name or one of its `first_signers`),
+  `cosigner` (in its `cosigners`) or `signatory` (only the proposer text matches).
 - `summary` rates are over the person's non-suspect, non-TYHJÄ rounds; the percentiles rank
   them among every voter of the same terms with at least `MIN_POOL_VOTES` such rounds.
 - `--provisional` also reads the in-term Esityslista meetings of the person's bodies (checked
@@ -67,6 +74,8 @@ _KIND_SIDE = {
     "jatkokasittelyehdotus": "jatkokasittely",
     "evastysehdotus": "evastys",
 }
+# The label wording of a procedural move, for rounds whose two kinds do not tell the sides apart.
+_MOVE_LABEL = {"palautusehdotus": r"palaut", "poydallepanoehdotus": r"pöydä"}
 
 # Strong -> weak consonant gradation on the last cluster before a final vowel ("Lavanti" ->
 # "Lavanni-n", "Lahti" -> "Lahde-n"). Only the common alternations; a miss leaves the
@@ -375,6 +384,10 @@ def proposal_outcome(
             return "adopted_unanimously", {"sentence": sentence[-240:]}
     kind_side = _KIND_SIDE.get(proposal.get("kind") or "")
     same_kind = [p for p in item.get("proposals") or [] if p.get("kind") == proposal.get("kind")]
+    # Every round that puts the proposal to a vote, in order (audit P17). A counter-proposal
+    # that wins a first round goes on against the pohjaehdotus, so the first round alone is not
+    # the outcome: the last round naming the proposal is.
+    rounds: list[dict] = []
     for index, vote in enumerate(item.get("votes") or [], 1):
         direction = vote.get("direction") or {}
         side = None
@@ -382,6 +395,13 @@ def proposal_outcome(
             side = "JAA"
         elif names_this(direction.get("ei_label")):
             side = "EI"
+        elif proposal.get("kind") in _MOVE_LABEL and len(same_kind) == 1 and (
+            sum(bool(re.search(_MOVE_LABEL[proposal["kind"]], direction.get(f"{s}_label") or "", re.IGNORECASE))
+                for s in ("jaa", "ei")) == 1
+        ):
+            # "asian jatkokäsittelyä | asian palauttamista" (20251944-3): both sides read as
+            # procedural kinds, but only one label names the return itself.
+            side = "JAA" if re.search(_MOVE_LABEL[proposal["kind"]], direction.get("jaa_label") or "", re.IGNORECASE) else "EI"
         elif kind_side and len(same_kind) == 1:
             if direction.get("jaa_kind") == kind_side and direction.get("ei_kind") != kind_side:
                 side = "JAA"
@@ -390,12 +410,32 @@ def proposal_outcome(
         if not side:
             continue
         winner = _winner(vote)
-        evidence = {"vote": f"{item['id']}-v{index}", "side": side, "winner": winner,
-                    "evidence": direction.get("evidence")}
-        if winner is None:
-            return "unknown", evidence
-        return ("won_vote" if winner == side else "lost_vote"), evidence
-    return "unknown", {}
+        rounds.append({"vote": f"{item['id']}-v{index}", "side": side, "winner": winner,
+                       "won": (winner == side) if winner else None, "evidence": direction.get("evidence")})
+        if winner is not None and winner != side:
+            break  # lost: the proposal is out, later rounds are between the others
+    if not rounds:
+        return "unknown", {}
+    last = rounds[-1]
+    evidence = {k: last[k] for k in ("vote", "side", "winner", "evidence")}
+    if len(rounds) > 1:
+        evidence["rounds"] = [{k: r[k] for k in ("vote", "side", "winner", "won")} for r in rounds]
+    if last["winner"] is None:
+        return "unknown", evidence
+    return ("won_vote" if last["won"] else "lost_vote"), evidence
+
+
+def _proposer_patterns(proposer: str) -> tuple[re.Pattern[str] | None, None]:
+    """`(full_re, None)` for another person's proposal, as `proposal_outcome` takes them.
+
+    The written proposer may be "Etunimi Sukunimi" or "Sukunimi Etunimi", so both readings are
+    joined. No surname-only pattern: a seconded proposal is matched by the full name alone."""
+    tokens = proposer.split()
+    if len(tokens) < 2:
+        return None, None
+    a = name_patterns(tokens[-1], " ".join(tokens[:-1]))[1]
+    b = name_patterns(tokens[0], " ".join(tokens[1:]))[1]
+    return re.compile(f"{a.pattern}|{b.pattern}", re.IGNORECASE), None
 
 
 def _excerpt(match: re.Match, text: str, width: int = 240) -> str:
@@ -478,6 +518,7 @@ def build(
     participated: list[dict] = []
     votes: list[dict] = []
     proposals: list[dict] = []
+    seconded: list[dict] = []
     initiatives: dict[str, dict] = {}
     dissents: list[dict] = []
     mentions: list[dict] = []
@@ -595,6 +636,13 @@ def build(
                     proposer = p.get("proposer")
                     if not proposer:
                         continue
+                    if any(_is_person(s, keys) for s in p.get("seconders") or []):
+                        # Seconded, not made: its own list, never a proposal of the person's.
+                        outcome, evidence = proposal_outcome(item, p, *_proposer_patterns(proposer))
+                        seconded.append({**base, "term": election, "kind": p.get("kind"), "text": p.get("text"),
+                                         "proposer": proposer,
+                                         "party": norm_party(p["party"]) if p.get("party") else None,
+                                         "outcome": outcome, "evidence": evidence, **flag})
                     nominative = roster.resolve_proposer(proposer)[0] if roster else None
                     if not (_is_person(proposer, keys) or _is_person(nominative, keys)):
                         continue
@@ -607,9 +655,16 @@ def build(
                 ini = item.get("initiative")
                 if ini:
                     named_as = None
-                    if _is_person(ini.get("name"), keys):
+                    first_signers = ini.get("first_signers") or []
+                    if _is_person(ini.get("name"), keys) or any(_is_person(n, keys) for n in first_signers):
                         named_as = "proposer"
-                    elif full_re and full_re.search(ini.get("proposer") or ""):
+                    elif any(_is_person(n, keys) for n in ini.get("cosigners") or []):
+                        # Listed among the signers after the first ones (audit P4).
+                        named_as = "cosigner"
+                    elif full_re and (
+                        full_re.search(ini.get("proposer") or "")
+                        or any(full_re.fullmatch(n) for n in first_signers)
+                    ):
                         named_as = "signatory"
                     if named_as:
                         ref = ini.get("ref") or item["id"]
@@ -747,6 +802,7 @@ def build(
             "counts": {
                 "roles": len(role_rows), "presence_meetings": sum(p["meetings"] for p in presence),
                 "participated": len(participated), "votes": len(votes), "proposals": len(proposals),
+                "seconded": len(seconded),
                 "initiatives": len(initiatives), "initiative_rows": sum(len(i["items"]) for i in initiatives.values()),
                 "dissents": len(dissents), "mentions": len(mentions),
                 "mentioned_items": len({m["item"] for m in mentions}),
@@ -765,6 +821,7 @@ def build(
         "participated": participated,
         "votes": votes,
         "proposals": proposals,
+        "seconded": seconded,
         "initiatives": sorted(
             ({**i, "items": sorted(i["items"], key=lambda r: r["date"] or "")} for i in initiatives.values()),
             key=lambda i: i["items"][0]["date"] or "",
@@ -789,7 +846,7 @@ def render_text(record: dict) -> str:
             for i in meta["identities"]) or "none in persons.json"),
         "",
         (f"roles {c['roles']}, presence {c['presence_meetings']} meetings, participated {c['participated']} items, "
-        f"votes {c['votes']}, proposals {c['proposals']}, initiatives {c['initiatives']} ({c['initiative_rows']} rows), "
+        f"votes {c['votes']}, proposals {c['proposals']}, seconded {c['seconded']}, initiatives {c['initiatives']} ({c['initiative_rows']} rows), "
         f"dissents {c['dissents']}, mentions {c['mentions']} in {c['mentioned_items']} items"),
     ]
     if record["presence"]:
@@ -810,6 +867,11 @@ def render_text(record: dict) -> str:
         for p in record["proposals"]:
             prov = " (prov.)" if p.get("provisional") else ""
             lines.append(f"  {p['date']} {p['item']}{prov} {p['kind']}: {p['outcome']}  {(p['text'] or '')[:100]}")
+    if record["seconded"]:
+        lines += ["", "Seconded (another member's proposal):"]
+        for p in record["seconded"]:
+            prov = " (prov.)" if p.get("provisional") else ""
+            lines.append(f"  {p['date']} {p['item']}{prov} {p['proposer']} {p['kind']}: {p['outcome']}  {(p['text'] or '')[:80]}")
     if record["initiatives"]:
         lines += ["", "Initiatives (by reference):"]
         for i in record["initiatives"]:

@@ -144,6 +144,18 @@ def build_fixture(root: Path, cache: Path) -> None:
     ])
     m5 = _meeting("M5", "Kunnanvaltuusto", "2025-11-01", [
         _item("M5", 1, "Etunimi ensin", votes=[_vote(r25, jaa=["Lauri Lavanti", T, K], ei=[M, N, V], direction=_direction(winner="ei"))]),
+        # Seconded, not made: Matti Muu's proposal, lost in the second round after winning the first.
+        _item("M5", 2, "Kannatettu",
+              sections={"kasittely": "Matti Muu teki seuraavan vastaehdotuksen: Hylätään. Vastaehdotusta kannattivat Lauri Lavanti ja Tiina Toinen."},
+              proposals=[{"proposer": "Matti Muu", "kind": "vastaehdotus", "text": "Hylätään", "source": "introduction", "party": "kok",
+                          "seconders": ["Lauri Lavanti", "Tiina Toinen"]}],
+              # Rounds without him, so the roll-call fixtures above keep their counts.
+              votes=[_vote(r25, jaa=[M, N, V, K], ei=[T], direction=_direction(jaa_label="Matti Muun vastaehdotusta", ei_label="Kalle Kolmannen vastaehdotusta")),
+                     _vote(r25, jaa=[T, K, N], ei=[M, V], direction=_direction(ei_label="Matti Muun vastaehdotusta"))]),
+        _item("M5", 3, "Valtuustoaloite 14/2025: penkit",
+              sections={"selostus": "Ronja Karkinen jätti aloitteen."},
+              initiative={"ref": "14/2025", "proposer": "Ronja Karkinen", "party": None, "name": "Ronja Karkinen",
+                          "first_signers": ["Ronja Karkinen"], "cosigners": ["Tiina Toinen", "Lauri Lavanti"]}),
     ])
     _write(data, "meetings/kunnanvaltuusto/M1.json", m1)
     _write(data, "meetings/kunnanhallitus/M2.json", m2)
@@ -306,12 +318,55 @@ class ProposalsTest(PersonFixture):
         self.assertEqual(person.proposal_outcome(named, mine, full_re, surname_re)[0], "won_vote")
 
 
+    def test_seconded_proposals_are_listed_apart_with_the_final_outcome(self):
+        rec = self.build(name="Lavanti Lauri")
+        self.assertNotIn("M5-2", [p["item"] for p in rec["proposals"]])
+        (s,) = rec["seconded"]
+        self.assertEqual((s["item"], s["proposer"], s["kind"]), ("M5-2", "Matti Muu", "vastaehdotus"))
+        # Won round 1, lost round 2: the outcome is the last round's (audit P17).
+        self.assertEqual(s["outcome"], "lost_vote")
+        self.assertEqual([(r["vote"], r["won"]) for r in s["evidence"]["rounds"]], [("M5-2-v1", True), ("M5-2-v2", False)])
+        self.assertEqual(rec["_meta"]["counts"]["seconded"], 1)
+
+    def test_outcome_walks_every_round(self):
+        # 20251992-5: Mäkinen's counter-proposal wins round 1 (4-2) against Kari's and loses
+        # round 2 (3-5) against Salminen's, which then wins round 3 against the pohjaehdotus.
+        surname_re, full_re = person.name_patterns("Mäkinen", "Jenny")
+        mine = {"proposer": "Jenny Mäkinen", "kind": "vastaehdotus", "text": "x"}
+        others = [{"proposer": "Ville Salminen", "kind": "vastaehdotus", "text": "y"},
+                  {"proposer": "Marko Kari", "kind": "vastaehdotus", "text": "z"}]
+        rounds = [
+            {"totals": {"jaa": 4, "ei": 2, "tyhja": 3}, "direction": _direction(jaa_label="Jenny Mäkisen vastaehdotusta", ei_label="Marko Karin vastaehdotusta")},
+            {"totals": {"jaa": 5, "ei": 3, "tyhja": 1}, "direction": _direction(jaa_label="Ville Salmisen vastaehdotusta", ei_label="Jenny Mäkisen vastaehdotusta")},
+            {"totals": {"jaa": 1, "ei": 7, "tyhja": 1}, "direction": _direction(ei_label="Ville Salmisen vastaehdotusta", winner="ei")},
+        ]
+        item = {"id": "20251992-5", "sections": {}, "proposals": [others[0], others[1], mine], "votes": rounds}
+        outcome, evidence = person.proposal_outcome(item, mine, full_re, surname_re)
+        self.assertEqual((outcome, evidence["vote"]), ("lost_vote", "20251992-5-v2"))
+        self.assertEqual([r["won"] for r in evidence["rounds"]], [True, False])
+        s_surname, s_full = person.name_patterns("Salminen", "Ville")
+        outcome, evidence = person.proposal_outcome(item, others[0], s_full, s_surname)
+        self.assertEqual((outcome, evidence["vote"]), ("won_vote", "20251992-5-v3"))
+
+    def test_return_round_read_from_the_label_wording(self):
+        # 20251944-3: "asian jatkokäsittelyä | asian palauttamista"; both sides parse as procedural.
+        mine = {"proposer": "Purra Riikka", "kind": "palautusehdotus", "text": "Ohjelma palautetaan"}
+        vote = {"totals": {"jaa": 29, "ei": 21, "tyhja": 1},
+                "direction": _direction(jaa_label="asian jatkokäsittelyä", ei_label="asian palauttamista",
+                                        jaa_kind="jatkokasittely", ei_kind="jatkokasittely")}
+        item = {"id": "20251944-3", "sections": {}, "proposals": [mine], "votes": [vote]}
+        surname_re, full_re = person.name_patterns("Purra", "Riikka")
+        outcome, evidence = person.proposal_outcome(item, mine, full_re, surname_re)
+        self.assertEqual((outcome, evidence["side"]), ("lost_vote", "EI"))
+
+
 class InitiativesDissentsMentionsTest(PersonFixture):
     def test_initiatives_are_one_per_reference_in_date_order(self):
         rec = self.build(name="Lavanti Lauri")
         self.assertEqual([(i["ref"], i["named_as"], i["party"], [(r["date"], r["stage"]) for r in i["items"]]) for i in rec["initiatives"]], [
             ("10/2025", "proposer", "vihr", [("2025-10-01", "filed"), ("2026-02-01", "response")]),
             ("13/2025", "signatory", None, [("2025-10-01", "filed")]),
+            ("14/2025", "cosigner", None, [("2025-11-01", "filed")]),
         ])
         self.assertEqual(rec["initiatives"][0]["title"], "Valtuustoaloite 10/2025: Pride-liputus")
 
