@@ -302,6 +302,11 @@ def _split_merged_names(vote: dict, roster: Roster) -> None:
         out = []
         for index, name in enumerate(names):
             tokens = name.split()
+            if "/" in name:
+                # "Aidanjuuri-Niemi Tanja / Heikkinen Minna" is a member/deputy seat pair
+                # (Vantaa's seat grid), resolved by `seatgrid`, never two merged voters.
+                out.append(name)
+                continue
             # A list that ends without its period runs on into the minutes' narrative:
             # "Kaihlaranta Kati Puheenjohtaja Timo Haapaniemi palasi kokoukseen", then
             # "varajäsen Marko Kari poistui …" as further elements. Keep the voter the element
