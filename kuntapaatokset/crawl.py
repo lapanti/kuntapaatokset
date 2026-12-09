@@ -229,6 +229,57 @@ def _attribute_proposals(proposals: list[dict], roster: Roster) -> list[dict]:
     return out
 
 
+def _split_merged_names(vote: dict, roster: Roster) -> None:
+    """Split two voter names the minutes ran together without a comma.
+
+    "Seppälä Ulla Sahiluoma Anna" (20221190-7) is one list element to the comma splitter, so
+    the round loses a voter and fails its count check. An element is split only when it does
+    not resolve in the roster itself and both halves do; anything else stays as written and the
+    integrity guard flags the round. Every split is recorded in `names_split`, so the repair is
+    visible rather than silent."""
+    vote.pop("names_split", None)
+    vote.pop("names_trimmed", None)
+    splits, trims = [], []
+    for outcome in ("jaa", "ei", "tyhja"):
+        names = vote.get(outcome)
+        if not names:
+            continue
+        out = []
+        for index, name in enumerate(names):
+            tokens = name.split()
+            # A list that ends without its period runs on into the minutes' narrative:
+            # "Kaihlaranta Kati Puheenjohtaja Timo Haapaniemi palasi kokoukseen", then
+            # "varajäsen Marko Kari poistui …" as further elements. Keep the voter the element
+            # starts with when the roster knows them, and drop the narrative after it.
+            if len(tokens) > 3 and any(t[:1].islower() for t in tokens) and not roster.party(name):
+                # Two tokens, or three where the third is an initial ("Sinisalo Pekka M.").
+                cuts = (2, 3) if re.fullmatch(r"[A-ZÅÄÖ]\.", tokens[2]) else (2,)
+                head = next(
+                    (" ".join(tokens[:n]) for n in reversed(cuts) if roster.party(" ".join(tokens[:n]))), None
+                )
+                if head:
+                    trims.append({"outcome": outcome, "from": names[index:], "to": head})
+                    out.append(head)
+                    break
+            halves = None
+            if len(tokens) >= 4 and not roster.party(name):
+                for cut in range(2, len(tokens) - 1):
+                    a, b = " ".join(tokens[:cut]), " ".join(tokens[cut:])
+                    if roster.party(a) and roster.party(b):
+                        halves = [a, b]
+                        break
+            if halves:
+                splits.append({"outcome": outcome, "from": name, "to": halves})
+                out.extend(halves)
+            else:
+                out.append(name)
+        vote[outcome] = out
+    if splits:
+        vote["names_split"] = splits
+    if trims:
+        vote["names_trimmed"] = trims
+
+
 def apply_item(
     item: dict,
     parsed: dict,
@@ -349,6 +400,7 @@ def apply_item(
 
     directions = parsed["directions"]
     for vi, vote in enumerate(item["votes"], 1):
+        _split_merged_names(vote, roster)
         vote["parties"] = {
             outcome: roster.tally_vote(vote, outcome) for outcome in ("jaa", "ei", "tyhja")
         }
