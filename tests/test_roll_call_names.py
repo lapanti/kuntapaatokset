@@ -51,6 +51,13 @@ class MergedNamesTest(unittest.TestCase):
         self.assertNotIn("suspect", vote)
         self.assertTrue(vote["totals_ei_unlabelled"])
 
+    def test_seat_pair_is_not_split(self):
+        # Vantaa 2325848: a seat grid names "member / deputy"; `seatgrid` resolves the pair.
+        vote = {"jaa": ["Aidanjuuri-Niemi Tanja / Heikkinen Minna"], "ei": [], "tyhja": []}
+        crawl._split_merged_names(vote, Roster({"Aidanjuuri-Niemi Tanja": "x", "Heikkinen Minna": "y"}))
+        self.assertEqual(vote["jaa"], ["Aidanjuuri-Niemi Tanja / Heikkinen Minna"])
+        self.assertNotIn("names_split", vote)
+
     def test_unknown_halves_stay_merged_and_the_round_is_flagged(self):
         vote = self._apply(())
         self.assertEqual(len(vote["jaa"]), 5)
