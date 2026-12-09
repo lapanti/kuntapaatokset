@@ -68,6 +68,19 @@ class SecondersTest(unittest.TestCase):
         self.assertEqual(p["seconders"], ["Ville Salminen", "Ulf Kjerin"])
         self.assertEqual(p["text"], "Hauklampi lisätään toteutuskoriin")
 
+    def test_vantaa_genitive_seconder_after_the_noun(self):
+        # Vantaa 2860452: "… teki seuraavan muutosesityksen kaupunginhallituksen jäsen Minna
+        # Räsäsen kannattamana. Muutettu lausunto …"; the roster gives the nominative.
+        text = (
+            "Asian käsittelyn aikana kaupunginhallituksen jäsen Ulla Kaukola teki seuraavan "
+            "muutosesityksen kaupunginhallituksen jäsen Minna Räsäsen kannattamana. Muutettu "
+            "lausunto kuuluisi seuraavasti: Kohta 1 poistetaan."
+        )
+        (p,) = _intro(text)
+        self.assertEqual((p["proposer"], p["seconders"]), ("Ulla Kaukola", ["Minna Räsäsen"]))
+        (q,) = _apply(text, {"Kaukola Ulla": "vas", "Räsänen Minna": "sdp"})["proposals"]
+        self.assertEqual(q["seconders"], ["Minna Räsänen"])
+
     def test_seconding_far_from_any_proposal_is_left_alone(self):
         # A nomination's seconder must not attach to an earlier proposal.
         text = (

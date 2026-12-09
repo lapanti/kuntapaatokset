@@ -476,7 +476,11 @@ _INTRO_RE = re.compile(
     rf"(?:(?:{_ROLE}\s+)?(?P<name>{_NAME})|{_ROLE}\s+(?P<sname>{_SURNAME}))\s+{_VERB_MADE}\s+"
     rf"(?P<sec>{_SECONDED})(?:seuraava\w*\s+)?(?P<noun>{_NOUN}(?:\s+ehdotu\w*)?)"
     # Länsi-Uusimaa: "teki seuraavan muutosehdotuksen, jota jäsen Myllyniemi kannatti: …"
-    r"(?:\s+\(?\d+(?:\.\d+)*\)?)?(?:\s*,\s*jo(?:ta|ita)\s+(?P<rel>[^:.]{0,120}?(?:\d\.[^:.]{0,60}?)?)\s+kannatti\w*)?\s*:?"
+    r"(?:\s+\(?\d+(?:\.\d+)*\)?)?(?:\s*,\s*jo(?:ta|ita)\s+(?P<rel>[^:.]{0,120}?(?:\d\.[^:.]{0,60}?)?)\s+kannatti\w*)?"
+    # Vantaa: "teki seuraavan muutosesityksen kaupunginhallituksen jäsen Minna Räsäsen
+    # kannattamana:" and "…, joka raukesi kannattamattomana:" (2860452).
+    r"(?:\s+(?P<post>(?:[a-zåäö]+\s+){0,3}?(?:[A-ZÅÄÖ][\wåäö-]+\s+)?[A-ZÅÄÖ][\wåäö-]+n)\s+kannattamana"
+    r"|\s*,\s*joka\s+raukesi\s+kannattamattomana)?\s*[:.]?"
 )
 # 2. "Palautusesitys (Purra Riikka): <text>", "Vastaesitys 42 § (Sahiluoma Anna): …" — a header
 #    the chair's listing puts before each proposal (20251944-3, 20262270-5, 20241888-10).
@@ -624,6 +628,10 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
                 extra["_seconders"] = [g + "n" for g in re.findall(rf"({_SURNAME})n\s+kannattamana", sec)]
             if m.group("rel"):
                 extra["_seconders"] = _name_list(m.group("rel"))
+            if m.group("post"):
+                # The genitive as written ("Minna Räsäsen"); crawl resolves it via the roster.
+                post = re.search(r"(?:[A-ZÅÄÖ][\wåäö-]+\s+)?[A-ZÅÄÖ][\wåäö-]+n$", m.group("post"))
+                extra["_seconders"] = [post.group(0)]
             found.append((m.start(), m.end(), m.group("name") or m.group("sname"), kind, extra))
     for m in _HEADER_RE.finditer(kasittely):
         noun = m.group("noun")

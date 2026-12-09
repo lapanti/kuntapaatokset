@@ -261,6 +261,12 @@ def _attribute_proposals(proposals: list[dict], roster: Roster) -> list[dict]:
             # an explicit proposal, and its author may sit on a committee without a candidacy.
             p = {**p, "proposer": name, "proposer_written": p["proposer"]}
         entry = {**p, "party": party}
+        if entry.get("seconders"):
+            # Vantaa names the seconder in the genitive ("Minna Räsäsen kannattamana"); a
+            # genitive the roster confirms is stored in the nominative, anything else as written.
+            entry["seconders"] = [
+                s if roster.party(s) else (roster.resolve_proposer(s)[0] or s) for s in entry["seconders"]
+            ]
         # The same proposal is often named twice — once introduced, once referenced in the
         # voting order. Deduplicate only now, since it takes the roster to see that
         # "Jenny Mäkisen" and "Jenny Mäkinen" are one person, and that "Sahiluoma Anna" and
