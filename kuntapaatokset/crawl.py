@@ -377,20 +377,30 @@ def apply_item(
         # — reconcile that by completing the total from the names, don't flag it. Flag only
         # a real JAA/EI disagreement (e.g. two names run together by a missing comma).
         totals = vote.get("totals")
+        vote.pop("totals_missing", None)
+        vote.pop("count_mismatch", None)
         if totals:
             lengths = {k: len(vote[k]) for k in ("jaa", "ei", "tyhja")}
             if lengths["jaa"] == totals["jaa"] and lengths["ei"] == totals["ei"]:
                 totals["tyhja"] = lengths["tyhja"]  # complete an omitted tyhjä total
             elif lengths != totals:
                 vote["suspect"] = True
+                # Say why, so a consumer never has to rediscover it: the named lists and the
+                # stated counts disagree (a dropped or merged voter name, most often).
+                vote["count_mismatch"] = {"names": lengths, "totals": dict(totals)}
                 print(
                     f"  WARNING {item['id']} vote {vi}: names {lengths} != totals {totals}",
                     file=sys.stderr,
                 )
-        elif vote.get("source") == "aanestyslista" and not any(vote[k] for k in ("jaa", "ei", "tyhja")):
-            # A report block that yielded neither totals nor names is not an empty roll call.
-            vote["suspect"] = True
-            print(f"  WARNING {item['id']} vote {vi}: report block read no totals and no names", file=sys.stderr)
+        else:
+            # No tally sentence was read for this round, so the named lists went unchecked and
+            # the winner can come only from the stated `direction.winner`. Explicit, so that a
+            # consumer does not mistake an unchecked round for a checked one.
+            vote["totals_missing"] = True
+            if vote.get("source") == "aanestyslista" and not any(vote[k] for k in ("jaa", "ei", "tyhja")):
+                # A report block that yielded neither totals nor names is not an empty roll call.
+                vote["suspect"] = True
+                print(f"  WARNING {item['id']} vote {vi}: report block read no totals and no names", file=sys.stderr)
     return item
 
 

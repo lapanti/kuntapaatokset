@@ -174,9 +174,15 @@ def parse_participants(page: str) -> list[tuple[str, str]]:
 _AANI = r"ään(?:tä|i)"
 _VERB = r"äänesti(?:vät)?"
 _TOTALS_RE = re.compile(
-    rf"annettiin\s+(\d+)\s+JAA\s+{_AANI}"
-    rf"(?:\s*,\s*|\s+ja\s+)(\d+)\s+EI\s+{_AANI}"
-    rf"(?:(?:\s*,\s*|\s+ja\s+)(\d+)\s+tyhj(?:ää|ä)\s+{_AANI})?",
+    # "annettiin yhteensä 50 ääntä (yksi poissa), 20 JAA ääntä …" states the sum first.
+    rf"annettiin\s+(?:yhteensä\s+\d+\s+{_AANI}\s*(?:\([^)]*\))?\s*,?\s*)?"
+    rf"(\d+)\s+JAA\s+{_AANI}"
+    # The EI label is occasionally left out ("28 JAA ääntä ja 23 ääntä", 20221190-7). The
+    # second count is then still the EI count by the sentence's fixed order; group 3 records
+    # that the label was missing so the vote can say so.
+    rf"(?:\s*,\s*|\s+ja\s+)(\d+)\s+(EI\s+)?{_AANI}"
+    # "ja 3 tyhjää" without the count word is common in 2022 minutes.
+    rf"(?:(?:\s*,\s*|\s+ja\s+)(\d+)\s+tyhj(?:ää|ä)(?:\s+{_AANI})?)?",
     re.IGNORECASE,
 )
 _NAMELIST_RE = re.compile(rf"JAA\s+{_VERB}\b", re.IGNORECASE)
@@ -212,6 +218,7 @@ def parse_votes(text: str) -> list[dict]:
     totals = list(_TOTALS_RE.finditer(text))
     namelists = list(_NAMELIST_RE.finditer(text))
     boundaries = [m.start() for m in _BOUNDARY_RE.finditer(text)]
+    paired = _pair_totals(totals, namelists)
 
     votes: list[dict] = []
     for idx, nl in enumerate(namelists):
@@ -235,15 +242,35 @@ def parse_votes(text: str) -> list[dict]:
             "ei": _split_names(ei_part),
             "tyhja": _split_names(tyhja_part),
         }
-        if idx < len(totals):
-            t = totals[idx]
+        t = paired[idx]
+        if t is not None:
             vote["totals"] = {
                 "jaa": int(t.group(1)),
                 "ei": int(t.group(2)),
-                "tyhja": int(t.group(3)) if t.group(3) else 0,
+                "tyhja": int(t.group(4)) if t.group(4) else 0,
             }
+            if not t.group(3):
+                vote["totals_ei_unlabelled"] = True
         votes.append(vote)
     return votes
+
+
+def _pair_totals(totals: list[re.Match], namelists: list[re.Match]) -> list[re.Match | None]:
+    """The tally sentence that belongs to each name list, or None.
+
+    A round's tally sits between the previous round's name list and its own. Pairing by index
+    instead handed the council's tallies to a committee's rounds quoted earlier in the same item
+    (20221238-5: four 12-voter rounds took the council's first four tallies, the last four council
+    rounds got none). The index pairing is kept only where the counts are equal and the window
+    finds nothing at all, i.e. a layout that puts the tally after its list."""
+    out: list[re.Match | None] = []
+    for idx, nl in enumerate(namelists):
+        lo = namelists[idx - 1].end() if idx else 0
+        inside = [t for t in totals if lo <= t.start() < nl.start()]
+        out.append(inside[-1] if inside else None)
+    if all(t is None for t in out) and len(totals) == len(namelists):
+        return list(totals)
+    return out
 
 
 # --- item sections ---------------------------------------------------------
