@@ -195,6 +195,47 @@ def roster_coverage(muni: Municipality) -> tuple[int, list[str]]:
     return len(seen) - len(unmatched), sorted(unmatched)
 
 
+def _surname_only(name: str | None) -> bool:
+    return bool(name) and len(name.split()) == 1
+
+
+def _resolve_proposal_surnames(proposals: list[dict], participants) -> list[dict]:
+    """Full names for surname-only proposers and seconders, from the meeting's participants.
+
+    Only a surname unique among the voting participants resolves; anything else stays as
+    written and the proposal lists it in `unresolved`. A resolved proposer keeps the written
+    form in `proposer_written`."""
+    by_surname, by_full = prosevotes._index(prosevotes.voting_pool(participants or []))
+    out = []
+    for p in proposals:
+        p = dict(p)
+        unresolved = []
+        if _surname_only(p.get("proposer")):
+            hit = prosevotes._resolve_part(p["proposer"], by_surname, by_full)
+            if hit and len(hit) == 1:
+                p["proposer_written"], p["proposer"] = p["proposer"], hit[0]
+            else:
+                unresolved.append(p["proposer"])
+        seconders = []
+        for s in p.get("seconders") or []:
+            hit = prosevotes._resolve_part(s, by_surname, by_full) if _surname_only(s) else None
+            if _surname_only(s) and not (hit and len(hit) == 1):
+                unresolved.append(s)
+            seconders.append(hit[0] if hit and len(hit) == 1 else s)
+        p["seconders"] = seconders
+        if unresolved:
+            p["unresolved"] = unresolved
+        out.append(p)
+    return out
+
+
+def _merge(a: list | None, b: list | None) -> list:
+    """`a` then the items of `b` not already in it."""
+    out = list(a or [])
+    out += [x for x in (b or []) if x not in out]
+    return out
+
+
 def _attribute_proposals(proposals: list[dict], roster: Roster) -> list[dict]:
     """Attach a party to each proposal, and drop the ones that turn out not to name a person.
 
@@ -214,15 +255,29 @@ def _attribute_proposals(proposals: list[dict], roster: Roster) -> list[dict]:
             if not party:
                 continue
             p = {**p, "proposer": name}
+        elif p.get("source") == "header" and party:
+            # "Kim Männikön muutosehdotus:" — stored under the nominative the roster matched,
+            # with the written genitive kept. An unmatched one stays as written: the header is
+            # an explicit proposal, and its author may sit on a committee without a candidacy.
+            p = {**p, "proposer": name, "proposer_written": p["proposer"]}
         entry = {**p, "party": party}
         # The same proposal is often named twice — once introduced, once referenced in the
         # voting order. Deduplicate only now, since it takes the roster to see that
-        # "Jenny Mäkisen" and "Jenny Mäkinen" are one person. The introduced form wins: it
-        # carries the proposal text.
-        key = (entry["proposer"], entry["kind"])
+        # "Jenny Mäkisen" and "Jenny Mäkinen" are one person, and that "Sahiluoma Anna" and
+        # "Anna Sahiluoma" are too. The introduced form wins: it carries the proposal text.
+        key = (roster.key(entry["proposer"] or "") or entry["proposer"], entry["kind"])
+        if key in seen and entry.get("text") and out[seen[key]].get("text"):
+            # Two texts by one proposer of one kind are two proposals (a header form and an
+            # introduction both carrying text never describe the same one: the earlier capture
+            # stops where the later starts).
+            out.append(entry)
+            continue
         if key in seen:
-            if entry.get("text") and not out[seen[key]].get("text"):
-                out[seen[key]] = entry
+            kept = out[seen[key]]
+            if entry.get("text") and not kept.get("text"):
+                out[seen[key]] = {**entry, "seconders": _merge(entry.get("seconders"), kept.get("seconders"))}
+            else:
+                kept["seconders"] = _merge(kept.get("seconders"), entry.get("seconders"))
             continue
         seen[key] = len(out)
         out.append(entry)
@@ -365,7 +420,13 @@ def apply_item(
                 tv["text_index"] = index
                 votes.append(tv)
             item["votes"] = votes
-    item["proposals"] = _attribute_proposals(parsed["proposals"], roster)
+    proposals = parsed["proposals"]
+    if any(_surname_only(p.get("proposer")) or any(_surname_only(s) for s in p.get("seconders") or []) for p in proposals):
+        # "jäsen Sahiluoma ehdotti …", "Jäsen Rehn-Kivi kannatti …" (Länsi-Uusimaa): resolved
+        # against the meeting's Osallistujat rows like a surname roll call, unique or not at all.
+        ctx = (participants() if participants else None) or {}
+        proposals = _resolve_proposal_surnames(proposals, ctx.get("meeting"))
+    item["proposals"] = _attribute_proposals(proposals, roster)
     if re.search(r"aloit", item.get("title") or "", re.IGNORECASE):
         initiative = parse_initiative(parsed["text"], item["title"])
         if initiative:
