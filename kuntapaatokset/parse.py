@@ -443,33 +443,145 @@ _PROPOSAL_KINDS = [
     ("palautusehdotus", r"palautus"),
     ("evastysehdotus", r"evästys|evästyks"),
     ("jatkokasittelyehdotus", r"jatkok[aä]sittely"),
-    ("vastaehdotus", r"muutos|vasta|lisäys"),
+    # A ponsi is adopted alongside the decision rather than against it, so it is not a
+    # vastaehdotus: "Puheenjohtajan Anders Adlercreutzin ponsiehdotus: …" (20221238-5).
+    ("ponsiehdotus", r"ponsi|ponne"),
+    ("vastaehdotus", r"muutos|vasta|lisäys|poisto"),
 ]
 
 # An optional "<role> <Name>n kannattamana " between the verb and the proposal noun. Bounded
 # and free of sentence punctuation so it cannot bridge two sentences.
 _SECONDED = r"(?:[^.:;\n]{0,80}?\bkannattamana\s+)?"
 
-# "…keskustelun aikana jäsen Ari Harinen on jättänyt seuraavan muutosehdotuksen: <text>"
-_PROPOSAL_RE = re.compile(
-    rf"(?:jäsen|valtuutettu|Valtuutettu)?\s*({_NAME})\s+"
-    r"(?:on\s+|oli\s+)?(?:jättän\w+|tehnyt|teki|jätti|esitti|ehdotti)\s+"
-    # Vantaa minutes the seconder inside the introduction: "teki valtuutettu Tuomelan
-    # kannattamana seuraavan muutosesityksen". The run-up is skipped, never captured.
-    rf"{_SECONDED}"
-    r"(?:seuraava\w*\s+)?"
-    r"(\w*(?:muutos|vasta|palautus|evästys|pöydällepano|jatkok[aä]sittely|lisäys)\w*)"
-    r"\s*:?\s*(.{0,900}?)"
-    # Stop at the next proposal's introduction as well as at the vote. Without this the capture
-    # ran on through "Pekka Jäppinen teki seuraavan evästysehdotuksen: ..." and stored one
-    # councillor's proposal inside another's record — an attribution error, not untidiness.
-    rf"(?=\s*(?:Puheenjohtaja|Äänestyk|Äänestys|Ensimmäise|Päätös|$"
-    rf"|(?:jäsen\s+|valtuutettu\s+|Valtuutettu\s+)?{_NAME}\s+"
-    r"(?:on\s+|oli\s+)?(?:jättän\w+|tehnyt|teki|jätti|esitti|ehdotti)\s+"
-    rf"{_SECONDED}"
-    r"(?:seuraava\w*\s+)?\w*(?:muutos|vasta|palautus|evästys|pöydällepano|lisäys)))",
-    re.DOTALL,
+_NOUN = (
+    r"\w*(?:muutos|vasta|palautus|evästys|pöydällepano|pöydällejättö|jatkok[aä]sittely|lisäys|ponsi"
+    r"|poistoehdotu|poistoesity)\w*"
 )
+# "oli keskustelun aikana tehnyt seuraavan evästysehdotuksen" puts words between the auxiliary
+# and the participle (henkilöstöjaosto, 20241900-3); "oli ehdottanut seuraava lisäystä".
+_VERB_MADE = (
+    r"(?:(?:on|oli)\s+(?:[a-zåäö]+\s+){0,3}?)?"
+    r"(?:jättän\w+|tehnyt|teki|jätti|esitti|ehdotti|ehdottanut|esittänyt)"
+)
+# Role words before a proposer's or seconder's name. After one of them the minutes may give the
+# surname alone ("jäsen Sahiluoma ehdotti", Länsi-Uusimaa), which `_NAME` cannot match.
+_ROLE = r"(?:[Jj]äsen|[Vv]arajäsen|[Vv]altuutettu|[Vv]aravaltuutettu|[Pp]uheenjohtaja|[Vv]arapuheenjohtaja)"
+_SURNAME = r"[A-ZÅÄÖ][\wåäö-]+"
+
+# 1. "…keskustelun aikana jäsen Ari Harinen on jättänyt seuraavan muutosehdotuksen: <text>"
+#    Vantaa minutes the seconder inside it: "teki valtuutettu Tuomelan kannattamana seuraavan
+#    muutosesityksen"; `sec` holds that run-up. "jätti seuraavan pöydällejättö ehdotuksen" splits
+#    the noun in two (20221270-5).
+_INTRO_RE = re.compile(
+    rf"(?:(?:{_ROLE}\s+)?(?P<name>{_NAME})|{_ROLE}\s+(?P<sname>{_SURNAME}))\s+{_VERB_MADE}\s+"
+    rf"(?P<sec>{_SECONDED})(?:seuraava\w*\s+)?(?P<noun>{_NOUN}(?:\s+ehdotu\w*)?)"
+    # Länsi-Uusimaa: "teki seuraavan muutosehdotuksen, jota jäsen Myllyniemi kannatti: …"
+    r"(?:\s+\(?\d+(?:\.\d+)*\)?)?(?:\s*,\s*jo(?:ta|ita)\s+(?P<rel>[^:.]{0,120}?(?:\d\.[^:.]{0,60}?)?)\s+kannatti\w*)?\s*:?"
+)
+# 2. "Palautusesitys (Purra Riikka): <text>", "Vastaesitys 42 § (Sahiluoma Anna): …" — a header
+#    the chair's listing puts before each proposal (20251944-3, 20262270-5, 20241888-10).
+#    "Päätösesitys (Sahiluoma Anna)" is a member's counter-proposal; the bare stem `päätös` is
+#    accepted only here, where a name in brackets follows, never as the base proposal.
+_HEADER_RE = re.compile(
+    rf"(?P<noun>\b\w*(?:esitys|ehdotus|[Ee]västys|[Pp]onsi))(?:\s+\d+\s*§)?\s*\((?P<name>{_NAME}(?:\s+[A-ZÅÄÖ][\wåäö-]+)?)\)\s*:?"
+)
+# 3. "Valtuutettu Kim Männikön muutosehdotus: <text>", "Puheenjohtajan Anders Adlercreutzin
+#    ponsiehdotus: <text>" — the proposer in the genitive, then a colon.
+_GENITIVE_HEADER_RE = re.compile(
+    # "Anneli Granströmin muutosehdotus (109.1) Maahanmuuttokoordinaattorin …" (20221291-8) has
+    # no colon after the bracketed number.
+    rf"(?P<gen>{_NAME}n)\s+(?P<noun>{_NOUN})(?:\s+\d+)?(?:\s*\([^)]{{0,60}}\)\s*:?|\s*:)"
+)
+# 4. "jäsen Sahiluoma ehdotti, että asia palautetaan valmisteluun" (2023199-19),
+#    "Kunnanhallituksen puheenjohtaja Anna Sahiluoma esitti, että kunnanhallitus pyytää asian
+#    palauttamista" (20262412-7). Only a return or a tabling is read from this form: the same
+#    verb also introduces nominations ("ehdotti, että jäseneksi valitaan …") and the chair's
+#    voting order ("ehdotti, että asiasta äänestetään …"), which are not proposals.
+_THAT_RE = re.compile(
+    rf"(?:(?:{_ROLE}\s+)?(?P<name>{_NAME})|{_ROLE}\s+(?P<sname>{_SURNAME}))\s+(?:ehdotti|esitti),?\s+että\s+"
+    r"(?P<clause>[^.]{3,400})"
+)
+_THAT_KIND = [("palautusehdotus", r"palaut"), ("poydallepanoehdotus", r"pöydä|pöydälle")]
+
+# Where a proposal's text ends: the vote, the chair's next step, or a seconding sentence.
+# `Päätös` only as the section label: a proposal that opens "Päätösehdotuksen kohta 1 …" was
+# cut to nothing when the stem alone stopped it.
+_TEXT_STOP_RE = re.compile(r"\s(?=Puheenjohtaja|Äänestyk|Äänestys|Ensimmäise|Päätös(?![\wåäö]))")
+_TEXT_CAP = 900
+
+# Seconding, in the past tense only: "Muutosehdotusta kannattivat A, B ja C.", "Jäsen Rehn-Kivi
+# kannatti jäsen Sahiluoman palautusehdotusta." The present tense ("ne, jotka kannattavat …") is
+# the voting order and the passive ("kannatettiin yksimielisesti") names nobody.
+_SECONDING_GAP = 120  # characters between a proposal's text and a seconding sentence for it
+_SECONDING_VERB_RE = re.compile(r"\b(?:kannatti|kannattivat)\b\s*:?\s*")
+# A sentence end, also inside closing quotes ('… kustannuskehitystä." Jäsen Vehmanen kannatti'),
+# but not the period of a middle initial ("Pekka M. Sinisalo") or an ordinal ("1. varapuheenjohtaja").
+_SENTENCE_END_RE = re.compile(r"(?<![\s,][A-ZÅÄÖ\d])\.[\"”']?(?=\s|$)")
+# "Jäsen Rehn-Kivi kannatti …", "Varajäsen Laitinen ja jäsen Pajuoja kannattivat …": the
+# seconders named right before the verb.
+_SUBJECT_TAIL_RE = re.compile(
+    rf"(?:(?:\d\.\s*)?{_ROLE}\s+)?(?:{_NAME}|{_SURNAME})"
+    rf"(?:\s*(?:,|\bja\b|\bsekä\b)\s*(?:(?:\d\.\s*)?{_ROLE}\s+)?(?:{_NAME}|{_SURNAME}))*\s*$"
+)
+_OBJECT_TAIL_RE = re.compile(
+    rf"(?:(?:{_ROLE}\s+)?(?:{_NAME}n|{_SURNAME}n)\s+)?\w*(?:[Ee]hdotu|[Ee]sity|[Pp]onsi|[Pp]onne"
+    r"|[Pp]öydällepano|[Pp]alautus|[Ee]västy)\w*\s*$"
+)
+_SENTENCE_TAIL_RE = re.compile(r"(?:[^.]|(?<=\s[A-ZÅÄÖ])\.)*")
+
+
+def _seconding_sentences(text: str) -> list[dict]:
+    """Every past-tense seconding sentence: `pre` is the sentence up to the verb, `post` the rest.
+    "Muutosehdotusta kannattivat A ja B." puts the seconders in `post`; "Jäsen Rehn-Kivi kannatti
+    jäsen Sahiluoman palautusehdotusta." puts them in `pre`."""
+    out = []
+    for m in _SECONDING_VERB_RE.finditer(text):
+        lo = max(0, m.start() - 200)
+        ends = list(_SENTENCE_END_RE.finditer(text, lo, m.start()))
+        start = ends[-1].end() if ends else lo
+        # "<text> Muutosehdotusta kannattivat: …" often has no period before the object, so
+        # the sentence starts at the object phrase right before the verb where there is one.
+        obj = _OBJECT_TAIL_RE.search(text, start, m.start()) or _SUBJECT_TAIL_RE.search(text, start, m.start())
+        if obj:
+            start = obj.start()
+        if re.search(r"\bjo(?:ta|ita)\b", text[max(0, start - 8):m.start()]):
+            continue  # ", jota jäsen X kannatti:" belongs to the introduction (`_INTRO_RE` rel)
+        if re.search(r"\bjotka\s*$", text[max(0, m.start() - 20):m.start()]):
+            continue  # "Niiden, jotka kannattivat …, tuli äänestää JAA": the voting order
+        tail = _SENTENCE_TAIL_RE.match(text, m.end())
+        out.append({
+            "start": start,
+            "pre": text[start:m.start()].strip(),
+            "post": text[m.end():tail.end()].strip(),
+        })
+    return out
+_OBJECT_STEMS = r"ehdotu|ehdotus|esity|esitys|ponsi|ponne|pöydällepano|palautus|palauttami|evästy"
+_OBJECT_RE = re.compile(rf"\w*(?:{_OBJECT_STEMS})\w*|\bsitä\b", re.IGNORECASE)
+# "jäsen Sahiluoman palautusehdotusta", "puheenjohtaja Laihon tekemää ehdotusta".
+_GENITIVE_OWNER_RE = re.compile(
+    rf"(?:(?P<full>{_NAME}n)|(?P<sur>{_SURNAME}n))\s+(?:tekemä\w*\s+)?(?:{_NOUN}|\w*(?:ehdotu|esity)\w*)"
+)
+_NAME_ROLE_RE = re.compile(
+    r"\b(?:[Jj]äsen(?:et)?|[Vv]arajäsen(?:et)?|[Vv]altuutetu?t?|[Vv]aravaltuutetu?t?|"
+    r"[Pp]uheenjohtaja|[Vv]arapuheenjohtaja|myös|seuraavat?)\b"
+)
+_NAME_RUN_RE = re.compile(r"[A-ZÅÄÖ][\wåäö'-]+(?:\s+(?:[A-ZÅÄÖ][\wåäö'-]+|[A-ZÅÄÖ]\.)){0,2}")
+
+
+def _name_list(text: str) -> list[str]:
+    """Personal names in a list ("Ulf Kjerin, Linda Basilier … ja Kim Liljequist"), role words
+    dropped. Each element keeps only its leading run of capitalised tokens, so a list that runs
+    on into the next sentence yields no stray words."""
+    out = []
+    for part in re.split(r",|\s+ja\s+|\s+sekä\s+", _NAME_ROLE_RE.sub(" ", text)):
+        m = _NAME_RUN_RE.match(re.sub(r"^\d+\.\s*", "", part.strip()))
+        if m:
+            out.append(m.group(0).strip())
+    return out
+
+
+def _name_tokens(name: str | None) -> frozenset[str]:
+    return frozenset((name or "").lower().split())
 
 # "…ne, jotka kannattavat Jenny Mäkisen vastaehdotusta…" — the order sentence names the
 # proposer in the genitive even where no introduction sentence was minuted. Gives a proposer
@@ -500,13 +612,61 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
     """
     if not kasittely:
         return []
-    out: list[dict] = []
-    seen: set[tuple[str | None, str]] = set()
-    for name, noun, text in _PROPOSAL_RE.findall(kasittely):
-        kind = _proposal_kind(noun)
-        if not kind:
+    # (start, text start, proposer, kind, source extras) for every introduced proposal.
+    found: list[tuple[int, int, str, str, dict]] = []
+    for m in _INTRO_RE.finditer(kasittely):
+        kind = _proposal_kind(m.group("noun"))
+        if kind:
+            extra = {"named_by": "surname"} if m.group("sname") else {}
+            sec = m.group("sec")
+            if sec:
+                # Vantaa writes the seconder in the genitive ("valtuutettu Tuomelan kannattamana").
+                extra["_seconders"] = [g + "n" for g in re.findall(rf"({_SURNAME})n\s+kannattamana", sec)]
+            if m.group("rel"):
+                extra["_seconders"] = _name_list(m.group("rel"))
+            found.append((m.start(), m.end(), m.group("name") or m.group("sname"), kind, extra))
+    for m in _HEADER_RE.finditer(kasittely):
+        noun = m.group("noun")
+        kind = _proposal_kind(noun) or ("vastaehdotus" if re.match(r"päätös", noun, re.IGNORECASE) else None)
+        if kind:
+            found.append((m.start(), m.end(), m.group("name"), kind, {}))
+    for m in _GENITIVE_HEADER_RE.finditer(kasittely):
+        kind = _proposal_kind(m.group("noun"))
+        if kind:
+            # The genitive as written; `crawl._attribute_proposals` resolves it with the roster.
+            found.append((m.start(), m.end(), m.group("gen"), kind, {"_genitive": True}))
+    for m in _THAT_RE.finditer(kasittely):
+        clause = m.group("clause")
+        if re.search(r"äänest|valitaan|nimetään|valittaisiin", clause, re.IGNORECASE):
             continue
-        body = re.sub(r"\s+", " ", text).strip(" :.")
+        kind = next((k for k, p in _THAT_KIND if re.search(p, clause, re.IGNORECASE)), None)
+        if kind:
+            extra = {"named_by": "surname"} if m.group("sname") else {}
+            found.append((m.start(), m.start("clause"), m.group("name") or m.group("sname"), kind, extra))
+    found.sort(key=lambda f: f[0])
+    starts = [f[0] for f in found]
+    seconding = _seconding_sentences(kasittely)
+
+    out: list[dict] = []
+    seen: dict[tuple[frozenset[str], str], int] = {}
+    # Each `out` entry's (start, text end, capped), None for an order-sentence name; used to
+    # attach seconding sentences.
+    positions: list[tuple[int, int, bool] | None] = []
+    for index, (start, text_start, name, kind, extra) in enumerate(found):
+        # The text runs to the next proposal, the vote, the chair's next step or a seconding
+        # sentence, and never past the cap. Without the next-proposal stop the capture ran on
+        # through "Pekka Jäppinen teki seuraavan evästysehdotuksen: ..." and stored one
+        # councillor's proposal inside another's record. A text that reaches the cap is cut
+        # there rather than dropped: 20262386-10 runs 900 characters with no stop at all.
+        end = min([s for s in starts[index + 1:] if s >= text_start] + [len(kasittely), text_start + _TEXT_CAP])
+        stop = _TEXT_STOP_RE.search(kasittely, text_start, end)
+        if stop:
+            end = stop.start()
+        sec = next((s for s in seconding if text_start <= s["start"] < end), None)
+        if sec:
+            end = sec["start"]
+        capped = end == text_start + _TEXT_CAP
+        body = re.sub(r"\s+", " ", kasittely[text_start:end]).strip(" :.;")
         # The chair often lists several proposals in one sentence ("... on jättänyt
         # palautusehdotuksen ja jäsen X evästysehdotuksia seuraavasti: <first proposal>"), so
         # the capture can open with a connective naming somebody else. Cut to the colon that
@@ -528,12 +688,30 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
                 intro = candidate
         if intro:
             body = body[intro.end() :].strip(" :.")
+        # A capture that is only the chair's run-up ("- ja evästysehdotuksia seuraavasti") is no
+        # text: the proposal itself follows under its own header.
+        if re.fullmatch(r"[^.]{0,80}\bseuraava\w*", body):
+            body = ""
         body = body or None
-        key = (name, kind)
-        if key in seen:
+        # "Sahiluoma Anna" in a header and "Anna Sahiluoma" in the introduction are one proposal.
+        key = (_name_tokens(name), kind)
+        if key in seen and not (body and out[seen[key]]["text"] and body != out[seen[key]]["text"]):
+            # The chair's introduction and the header after it both name the proposal; the
+            # header's capture is the one that carries the text. Two different texts from one
+            # proposer are two proposals and both stay.
+            if body and not out[seen[key]]["text"]:
+                out[seen[key]]["text"] = body
             continue
-        seen.add(key)
-        out.append({"proposer": name, "kind": kind, "text": body, "source": "introduction"})
+        seen[key] = len(out)
+        positions.append((start, end, capped))
+        entry = {"proposer": name, "kind": kind, "text": body, "source": "introduction"}
+        if extra.pop("_genitive", False):
+            # Read from a "<Name>n muutosehdotus:" header: an explicit proposal whose author the
+            # minutes give in the genitive. The caller resolves it like an order-sentence name.
+            entry["source"] = "header"
+        entry["seconders"] = extra.pop("_seconders", [])
+        entry.update(extra)
+        out.append(entry)
     for genitive, noun in _PROPOSAL_GENITIVE_RE.findall(kasittely):
         kind = _proposal_kind(noun)
         if not kind:
@@ -541,14 +719,80 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
         # Stored as the minutes wrote it, genitive and all. Reversing the inflection needs the
         # roster to say which candidate form is a real person, so that belongs to the caller.
         name = genitive
-        if (name, kind) in seen:
+        key = (_name_tokens(name), kind)
+        if key in seen:
             continue
-        seen.add((name, kind))
+        seen[key] = len(out)
+        positions.append(None)
         # `source: "order"` marks a name read out of the genitive in the voting-order sentence.
         # It is a morphological guess ("Asian palauttamista" looks identical to a surname), so
         # the caller must confirm it against the roster and drop it if it resolves to nobody.
-        out.append({"proposer": name, "kind": kind, "text": None, "source": "order"})
+        out.append({"proposer": name, "kind": kind, "text": None, "source": "order", "seconders": []})
+    _attach_seconders(out, positions, seconding, kasittely)
     return out
+
+
+def _genitive_matches(genitive: str, proposer: str | None) -> bool:
+    """Whether a genitive form ("Sahiluoman", "Anna Sahiluoman") can name `proposer`
+    ("Sahiluoma Anna", "Anna Sahiluoma", "Sahiluoma"). Compares the surname by a stem that
+    survives the common consonant gradation, so "Männikön" matches "Männikkö"."""
+    if not proposer:
+        return False
+    words = [w.lower() for w in genitive.split()]
+    names = [w.lower() for w in proposer.split()]
+    target = words[-1].removesuffix("n")
+    first = words[0] if len(words) > 1 else None
+
+    def stem(w: str) -> str:
+        return w[: max(4, len(w) - 3)]
+
+    surname_hit = any(stem(n) == stem(target) or n.startswith(target) or target.startswith(stem(n)) for n in names)
+    return surname_hit and (first is None or first in names)
+
+
+def _attach_seconders(out: list[dict], positions: list, seconding: list[dict], kasittely: str) -> None:
+    """Attach each seconding sentence to the proposal it seconds.
+
+    The sentence names the proposal in the genitive where several are open ("jäsen Sahiluoman
+    palautusehdotusta", "Anna Sahiluoman ehdotusta"); otherwise it seconds the nearest proposal
+    introduced before it ("Muutosehdotusta kannattivat …" after the proposal's text). A sentence
+    that names nobody it can match and follows no proposal is left unattached."""
+    for s in seconding:
+        pre, post = s["pre"], s["post"]
+        # A lone word before the verb is the object, misspelt or not ("Muutosehdostusta
+        # kannattivat …", "Toivomuspontta kannatti …"); a seconder comes with a role or a full name.
+        if _OBJECT_RE.search(pre) or len(pre.split()) == 1:
+            names, clause = _name_list(post), pre      # "Ehdotusta kannattivat A, B ja C."
+        else:
+            names, clause = _name_list(pre), post      # "Jäsen Rehn-Kivi kannatti jäsen X:n ehdotusta."
+        if not names:
+            continue
+        target = None
+        owner = _GENITIVE_OWNER_RE.search(clause)
+        if owner:
+            genitive = owner.group("full") or owner.group("sur")
+            hits = [i for i, p in enumerate(out) if _genitive_matches(genitive, p["proposer"])]
+            if len(hits) == 1:
+                target = hits[0]
+        if target is None:
+            # The nearest proposal before the sentence, and only when the sentence follows its
+            # text closely: a seconding sentence further on belongs to something the parser
+            # does not read as a proposal (a nomination), never to an earlier proposal.
+            before = [i for i, pos in enumerate(positions) if pos and pos[0] < s["start"]]
+            if before:
+                nearest = max(before, key=lambda i: positions[i][0])
+                _, end, capped = positions[nearest]
+                # A text cut at the cap ends before its own seconding sentence; the sentence
+                # still belongs to it while nothing (the vote, the chair) intervenes.
+                if s["start"] - end <= _SECONDING_GAP or (
+                    capped and not _TEXT_STOP_RE.search(kasittely, end, s["start"])
+                ):
+                    target = nearest
+        if target is None:
+            continue
+        for name in names:
+            if name not in out[target]["seconders"] and _name_tokens(name) != _name_tokens(out[target]["proposer"]):
+                out[target]["seconders"].append(name)
 
 
 # --- vote direction (äänestysjärjestys) -----------------------------------

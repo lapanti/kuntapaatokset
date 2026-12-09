@@ -22,6 +22,10 @@ def normalize(name: str) -> str:
     return re.sub(r"\s+", " ", bare).strip().lower().translate(_ACCENTS)
 
 
+_STRONG = {"p": "pp", "k": "kk", "t": "tt", "ll": "lt", "rr": "rt", "mm": "mp", "ng": "nk", "d": "t", "v": "p"}
+_WEAK_RE = re.compile(r"(ll|rr|mm|ng|p|k|t|d|v)([aeiouyäö]+)$", re.IGNORECASE)
+
+
 def genitive_candidates(name: str) -> list[str]:
     """`name` plus the nominative forms it could be the genitive of.
 
@@ -48,6 +52,14 @@ def genitive_candidates(name: str) -> list[str]:
         variants.append(stem[:-1])
     if "nn" in stem:
         variants.append(stem.replace("nn", "nt"))
+    if stem.endswith("kse"):
+        variants.append(stem[:-3] + "s")  # Kämpe-Hellenius -> Kämpe-Helleniuksen
+    # Weak -> strong consonant gradation on the last cluster: Kilappa -> Kilapan, Männikkö ->
+    # Männikön, Kelkka -> Kelkan, Lahti -> Lahden (with the e -> i reversal above).
+    for variant in list(variants):
+        m = _WEAK_RE.search(variant)
+        if m and m.group(1) in _STRONG:
+            variants.append(variant[: m.start(1)] + _STRONG[m.group(1)] + m.group(2))
     for variant in variants:
         if variant:
             out.append(" ".join(tokens[:-1] + [variant]))
