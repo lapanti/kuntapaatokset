@@ -33,7 +33,7 @@ from .parse import (
     parse_meeting,
     parse_participants,
 )
-from .roster import Roster
+from .roster import Roster, genitive_candidates
 from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text, report_meeting_date
 
 # Where the record is read from and written to: `$KUNTAPAATOKSET_DATA` when set (a dataset kept
@@ -227,6 +227,41 @@ def _resolve_proposal_surnames(proposals: list[dict], participants) -> list[dict
             p["unresolved"] = unresolved
         out.append(p)
     return out
+
+
+def _resolve_signers(initiative: dict, roster: Roster) -> None:
+    """`first_signers` in the nominative, and `cosigners` without them (audit P4).
+
+    The signer sentence counts the rest "in addition to" the first signers, in the genitive
+    ("Kim Liljequistin lisäksi"); the roster validates the de-genitive candidate, and a name it
+    does not know is kept as written. With no such clause the first signer is the initiative's
+    own `name`. A plain "Aloitteen allekirjoittivat: A, B, C" list repeats the first signer, who
+    is dropped from the cosigners."""
+    written = initiative.get("first_signers_written")
+    if written is None and "cosigners" not in initiative:
+        return
+    own = frozenset((initiative.get("name") or "").lower().split())
+
+    def nominative(name: str) -> str:
+        resolved = roster.resolve_proposer(name)[0]
+        if resolved:
+            return resolved
+        # Not in the roster (a deputy, an older term): the initiative's own name, when it is
+        # one of the de-genitive candidates, else the genitive as written.
+        return next(
+            (c for c in genitive_candidates(name) if own and frozenset(c.lower().split()) == own), name
+        )
+
+    first = [nominative(name) for name in written or []]
+    if not first and initiative.get("name"):
+        first = [initiative["name"]]
+    initiative["first_signers"] = first
+    keys = {roster.key(f) or f for f in first} | {frozenset(f.lower().split()) for f in first}
+    if "cosigners" in initiative:
+        initiative["cosigners"] = [
+            c for c in initiative["cosigners"]
+            if (roster.key(c) or c) not in keys and frozenset(c.lower().split()) not in keys
+        ]
 
 
 def _merge(a: list | None, b: list | None) -> list:
@@ -441,6 +476,7 @@ def apply_item(
     if re.search(r"aloit", item.get("title") or "", re.IGNORECASE):
         initiative = parse_initiative(parsed["text"], item["title"])
         if initiative:
+            _resolve_signers(initiative, roster)
             item["initiative"] = initiative
 
     if any(v.get("named_by") == "surname" for v in item["votes"]):

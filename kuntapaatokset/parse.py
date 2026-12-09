@@ -1140,7 +1140,125 @@ def parse_initiative(text: str, title: str) -> dict | None:
     name = (name_m.group(1) or name_m.group(2)) if name_m else None
     if name:
         name = re.sub(r"^(?:Valtuutettu|Kunnanvaltuutettu)\s+", "", name).strip()
-    return {"ref": ref, "proposer": window[-90:].strip(), "party": party, "name": name}
+    out = {"ref": ref, "proposer": window[-90:].strip(), "party": party, "name": name}
+    out.update(parse_signers(text))
+    return out
+
+
+# --- initiative signers ----------------------------------------------------
+
+# "Aloitteen allekirjoittivat Kim Liljequistin lisäksi seuraavat valtuutetut: A, B ja C",
+# "Aloitteen olivat Matti Kaurilan lisäksi allekirjoittaneet seuraavat valtuutetut: …",
+# "Martin Honkasen lisäksi valtuustoaloitteen allekirjoittivat …", "Aloitteen allekirjoittivat: …",
+# "Aloitteen olivat allekirjoittaneet myös seuraavat valtuutetut: …". "Me allekirjoittaneet
+# esitämme" is the initiative's own voice and names nobody.
+# The "lisäksi" clause names the first signers ("Minna Hakapään, Pekka M. Sinisalon … ja
+# Anni-Mari Syväniemen lisäksi"), a group ("Vihreän valtuustoryhmän lisäksi") or nobody new
+# ("yllä mainittujen lisäksi"); `_first_from_clause` keeps the names only.
+# "M." is an initial; "liäksi" is a typo in 20241890-11.
+_LISAKSI = r"(?P<{}>(?:\b[A-ZÅÄÖ]\.|[^:.]){{1,200}}?)\s+li(?:sä|ä)ksi"
+_GEN_NAMES = r"(?:[A-ZÅÄÖ][\wåäö-]+\s+(?:[A-ZÅÄÖ]\.\s+)?[A-ZÅÄÖ][\wåäö-]+n(?:\s*,\s*|\s+ja\s+))*" + (
+    r"[A-ZÅÄÖ][\wåäö-]+\s+(?:[A-ZÅÄÖ]\.\s+)?[A-ZÅÄÖ][\wåäö-]+n"
+)
+_SIGNERS_RE = re.compile(
+    # Before the noun, only a genitive name list: an open clause there would reach back
+    # into the initiative's text.
+    rf"(?:(?P<gen1>{_GEN_NAMES})\s+lisäksi\s+)?(?:[Vv]altuusto)?[Aa]loitteen\s+"
+    # "Aloitteen oli allekirjoittanut Kim Liljequistin lisäksi: …" (20221238-18).
+    rf"(?:(?:olivat|oli)\s+(?:{_LISAKSI.format('gen2')}\s+)?allekirjoitta(?:neet|nut)|allekirjoitt(?:ivat|i))\b"
+    r"(?:\s+lisäksi)?(?:\s+myös)?"
+    rf"(?:\s+{_LISAKSI.format('gen3')})?"
+    r"(?:\s+[^/.]{0,40}?valtuustoryhmä\s*/)?"
+    r"(?:\s+seuraavat(?:\s+(?:valtuutetut|varavaltuutetut|henkilöt)"
+    r"(?:\s*(?:ja|/)\s*varavaltuutetut)?)?)?\s*:?\s*"
+)
+_GEN_NAME_RE = re.compile(r"(?:[A-ZÅÄÖ][\wåäö'’-]+\s+(?:[A-ZÅÄÖ]\.\s+)?)+[A-ZÅÄÖ][\wåäö'’-]+")
+
+
+def _first_from_clause(clause: str) -> list[str]:
+    """Personal names in a "<…> lisäksi" clause: elements of two or more capitalised tokens.
+    The clause is cut to its last sentence, so a preceding signature line does not leak in."""
+    clause = re.split(r"[”\"]", clause)[-1]
+    names = []
+    for part in re.split(r"\s*,\s*|\s+ja\s+", clause.strip()):
+        m = _GEN_NAME_RE.fullmatch(part.strip())
+        if m and not re.search(r"valtuustoryhm|mainittu", part, re.IGNORECASE):
+            names.append(m.group(0))
+    return names
+# "… ensimmäisenä allekirjoittajana jätti …", "ensimmäisinä allekirjoittajina Kim Liljequist,
+# Josephine Frimodig ja Carl-Johan Kajanti jättivät …".
+_FIRST_SIGNERS_RE = re.compile(
+    rf"(?P<before>(?:{_NAME}(?:\s*,\s*|\s+ja\s+))*{_NAME})\s+(?:jätti\s+)?ensimmäisenä\s+allekirjoittajana"
+    rf"|ensimmäisinä\s+allekirjoittajina\s+(?P<after>(?:{_NAME}(?:\s*,\s*|\s+ja\s+))*{_NAME})"
+)
+_SIGNER_ROLE_RE = re.compile(
+    r"^(?:(?:kunnan)?(?:vara)?valtuutet(?:tu|ut)|puheenjohtaja|jäsen)\s+", re.IGNORECASE
+)
+_SIGNER_TOKEN = r"[A-ZÅÄÖ][\wåäöÅÄÖ'’]*(?:-[A-ZÅÄÖ]?[\wåäöÅÄÖ]+)*"
+
+
+def _signer_list(tail: str) -> list[str]:
+    """Names in a signer list, in order: comma or "ja" separated, ending where an element stops
+    being a name. Lists often run on into the next section without a period ("…, Jani Kähkönen
+    Kunnanhallitus päättää"), so the final element keeps its first two tokens only."""
+    tail = re.sub(r"\([^)]{0,80}\)", " ", tail[:2500])
+    tail = re.split(r"(?<![\s,][A-ZÅÄÖ])\.(?:\s|$)", tail, maxsplit=1)[0]  # "M." is an initial
+    names: list[str] = []
+    parts = re.split(r"\s*,\s*|\s+ja\s+", tail)
+    for i, part in enumerate(parts):
+        part = _SIGNER_ROLE_RE.sub("", re.sub(r"\s+", " ", part).strip())
+        # "Vihreä valtuustoryhmä: Maarit Orko" heads a group's names; the group is no signer.
+        part = re.sub(r"^.*?valtuustoryhmä\w*\s*[:/]?\s*", "", part)
+        if not part:
+            continue
+        tokens = part.split(" ")
+        head = []
+        for tok in tokens:
+            if re.fullmatch(_SIGNER_TOKEN, tok) or (head and re.fullmatch(r"[A-ZÅÄÖ]\.", tok)):
+                head.append(tok)
+            else:
+                break
+        if len(head) < 2:
+            break
+        # A whole element of two tokens is a name; of three only with an initial ("Pekka M.
+        # Sinisalo") or before another element: the list's last element "Linda Basilier
+        # Päätös" has run into the next section heading.
+        initial = len(head) > 2 and re.fullmatch(r"[A-ZÅÄÖ]\.?", head[1])
+        if len(head) == len(tokens) and (len(head) == 2 or (len(head) == 3 and (initial or i < len(parts) - 1))):
+            names.append(" ".join(head))
+            continue
+        # Run-on: the element continues past the name; the list ends here.
+        names.append(" ".join(head[:3] if initial else head[:2]))
+        break
+    return names
+
+
+def parse_signers(text: str) -> dict:
+    """The initiative's signers as the minutes list them (audit P4).
+
+    `first_signers_written`: the names the signer sentence counts the rest "in addition to",
+    in the genitive as written ("Kim Liljequistin"), or the nominative "ensimmäisenä
+    allekirjoittajana" names; the caller resolves them. `cosigners`: everyone else listed.
+    `signers_evidence`: the sentence's opening, for checking. Empty when no sentence is found."""
+    text = text or ""
+    m = _SIGNERS_RE.search(text)
+    first: list[str] = []
+    fm = _FIRST_SIGNERS_RE.search(text)
+    if fm:
+        first = re.split(r"\s*,\s*|\s+ja\s+", fm.group("before") or fm.group("after"))
+    if not m:
+        return {"first_signers_written": first} if first else {}
+    gen = m.group("gen1") or m.group("gen2") or m.group("gen3")
+    if gen and _first_from_clause(gen):
+        first = _first_from_clause(gen)
+    cosigners = _signer_list(text[m.end():])
+    first_keys = {_name_tokens(re.sub(r"n$", "", f)) for f in first} | {_name_tokens(f) for f in first}
+    cosigners = [c for c in cosigners if _name_tokens(c) not in first_keys]
+    return {
+        "first_signers_written": first,
+        "cosigners": cosigners,
+        "signers_evidence": re.sub(r"\s+", " ", text[m.start():m.end() + 120]).strip(),
+    }
 
 
 # --- dissents (eriävä mielipide) ------------------------------------------
