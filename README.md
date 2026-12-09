@@ -54,13 +54,47 @@ mojibake spellings:
 ```
 sections       paatos, paatosehdotus, kasittely, selostus, valmistelija, esittelija,
                liitteet, oheismateriaali, tiedoksi, oikeusohjeet, lisaselvitykset
-proposals      [{proposer, party, kind, text, source}] — what was moved during handling
+proposals      [{proposer, party, kind, text, source, seconders}] — what was moved during handling
+initiative     {ref, proposer, party, name, first_signers, cosigners, …} — aloite items only
 attachments    [{group, prefix, title, size, url}] — permalink and title only, never downloaded
 lang           "fi" | "sv"          text_encoding  "ok" | "repaired"
 paatos_labels  present only when >1 Päätös label makes last-wins ambiguous
 decision       == sections.paatos
 votes[].direction  what JAA and EI meant in that round (see below), absent where unreadable
 ```
+
+`proposals[]` fields beyond the original five, all additive:
+
+```
+kind              vastaehdotus | palautusehdotus | poydallepanoehdotus | evastysehdotus |
+                  jatkokasittelyehdotus | ponsiehdotus (new: toivomusponsi / ponsiehdotus)
+source            introduction ("X teki seuraavan muutosehdotuksen: …", "X ehdotti, että asia
+                  palautetaan …") | header ("Palautusesitys (Purra Riikka): …", "Kim Männikön
+                  muutosehdotus: …") | order (a genitive in the voting order, roster-confirmed)
+seconders         names from the past-tense seconding sentence that follows the proposal
+                  ("Palautusesitystä kannattivat A, B ja C", "Jäsen X kannatti jäsen Y:n
+                  ehdotusta", Vantaa's "Y:n kannattamana"), [] when none is written; never
+                  the voting order's "kannattavat" or Länsi-Uusimaa's "Niiden, jotka kannattivat"
+proposer_written  the form the minutes wrote, where `proposer` was resolved from it (a header's
+                  genitive via the roster, a surname via the meeting's Osallistujat rows)
+named_by          "surname" for a proposer written by surname only ("jäsen Sahiluoma ehdotti")
+unresolved        that surname or seconder when the Osallistujat rows did not make it unique
+```
+
+A proposal text runs to the next proposal, the vote, the chair's next step or the seconding
+sentence, and is cut at 900 characters rather than dropped.
+
+`initiative` signer fields, read from the signer sentence after the initiative text
+("Aloitteen allekirjoittivat Kim Liljequistin lisäksi seuraavat valtuutetut: …"):
+
+```
+first_signers_written  the names the rest are counted "in addition to", as written (genitive)
+first_signers          the same in the nominative (roster-confirmed, else the initiative's name)
+cosigners              every other listed signer; group headings and notes dropped
+signers_evidence       the start of the sentence the lists came from
+```
+
+Absent when the minutes print no signer list ("Me allekirjoittaneet esitämme" names nobody).
 
 Item pages are Word/Aspose exports with no headings and no per-section classes, so the labels
 themselves are the only boundaries — hence a **closed** set: the flattened text holds 963
@@ -119,7 +153,16 @@ every spelling the clerks used ("2 kpl Jaa-ääniä", "JAA 1 (", "3 TYHJÄÄ (",
 colon, a missing ")"); a side with no votes is left out of the text and counts 0. It runs only
 where no other layout found a round, so a council item that quotes a committee's round keeps its
 own roll calls. A tally that names nobody is the chair restating the round and yields no vote.
-`totals` holds the stated counts, so a list that does not match its count is `suspect`. Rounds by
+`totals` holds the stated counts, so a list that does not match its count is `suspect`, with
+`count_mismatch: {names, totals}` giving both sides. A round with no stated tally at all carries
+`totals_missing: true` instead, so an unverifiable list is visible rather than silently unchecked;
+a tally whose EI count has no label ("7 JAA ääntä ja 1 ääntä") is read positionally and marked
+`totals_ei_unlabelled: true`. Each name list is paired with the last tally before it, not by
+index, so a round without a tally no longer takes the next round's. Before the count check two
+repairs run, each recorded: `names_split` (an element like "Seppälä Ulla Sahiluoma Anna" that the
+roster does not know but whose two halves it does, split in two) and `names_trimmed` (a list that
+ran on into the narrative without its period, cut after the last roster-confirmed voter).
+Member/deputy seat pairs ("A / B") are never split. Rounds by
 surname (`named_by: "surname"`, with "Jäppinen P." and "P. Jäppinen" resolved by the initial) go
 through the surname resolution above; rounds that give first names ("Tommi Saranpää", "Lankinen
 Arttu") are left to the roster. A round's direction comes from the one `parse._ORDER_RE` sentence
@@ -208,8 +251,9 @@ counted.
 | `roles`, `presence` | body and role per attended meeting, from the cached pages' Osallistujat tables (Kirkkonummi: from August 2022; Vantaa: the kansilehti from 2026, the Kooste prefix before it); a `varajäsen` row is a substitution | an attendance rate — the table lists nobody absent |
 | `participated` | every item of an attended meeting, `decided_by: consensus` or `vote` | what the person argued |
 | `votes` | the raw `his_side`, the round's `direction`, own-group and all-group tallies, `with_group`, `with_winner`, `solo`, `suspect` | a position: read `direction` first, as everywhere in this repo |
-| `proposals` | each proposal with `outcome`: `adopted_unanimously` / `lapsed` from the handling text, `won_vote` / `lost_vote` from the round whose order sentence names the proposal, else `unknown` | a guess: no readable statement stays `unknown` |
-| `initiatives` | one entry per reference with every filing and response row, `named_as` proposer or signatory | |
+| `proposals` | each proposal with `outcome`: `adopted_unanimously` / `lapsed` from the handling text, `won_vote` / `lost_vote` from the last round whose order sentence names the proposal (read up to the round it loses; `evidence.rounds` lists every such round when there are several), else `unknown` | a guess: no readable statement stays `unknown` |
+| `seconded` | other members' proposals whose `seconders` name the person: proposer, kind, text and the same `outcome` reading | the person's own proposals |
+| `initiatives` | one entry per reference with every filing and response row, `named_as` `proposer` (named, or among `first_signers`), `cosigner` (among `cosigners`) or `signatory` (only the proposer text matches) | |
 | `dissents`, `mentions` | eriävä mielipide rows naming the person; every section naming the surname in any inflection, with `form: full` or `surname` | |
 | `summary` | `with_group_rate`, `with_winner_rate`, `solo_dissents` over non-suspect, non-TYHJÄ rounds, with percentiles among same-term voters of ≥ 5 rounds | |
 | `dq` | uncached pages, the first attendance date, suspect or directionless rounds, unresolved surnames, roll calls in an Esityslista or pre-term meeting of the person's bodies | |
