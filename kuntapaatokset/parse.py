@@ -491,10 +491,27 @@ _HEADER_RE = re.compile(
 )
 # 3. "Valtuutettu Kim Männikön muutosehdotus: <text>", "Puheenjohtajan Anders Adlercreutzin
 #    ponsiehdotus: <text>" — the proposer in the genitive, then a colon.
+#    A header opens a line or sentence ("… yksimielisesti. nro. 6 Kim Åströmin muutosesitys: …")
+#    and its noun is in the nominative. The same genitive-plus-noun inside a sentence is
+#    narrative or a vote label: "hyväksyi yksimielisesti Sanni Jäppisen lisäysehdotuksen (8)",
+#    "EI = Ronja Karkisen muutosehdotus (9). Lautakunta hyväksyi …" (20221158-5) read as headers
+#    gave one member's proposal to another and made proposals out of narrative.
+_HEADER_ANCHOR = r"(?:^|(?<=[.!?:;”\"]\s)|(?<=\n)|(?<=\d\s)|(?<=\d\.\s)|(?<=\d\)\s))"
+_HEADER_ROLE = r"(?:(?:Puheenjohtaja|Varapuheenjohtaja|Valtuutettu|Jäsen|Varajäsen)n?\s+)?"
+_NOUN_NOMINATIVE = r"\w*(?:ehdotus|esitys|ponsi|evästys)"
 _GENITIVE_HEADER_RE = re.compile(
-    # "Anneli Granströmin muutosehdotus (109.1) Maahanmuuttokoordinaattorin …" (20221291-8) has
-    # no colon after the bracketed number.
-    rf"(?P<gen>{_NAME}n)\s+(?P<noun>{_NOUN})(?:\s+\d+)?(?:\s*\([^)]{{0,60}}\)\s*:?|\s*:)"
+    rf"(?:{_HEADER_ANCHOR}{_HEADER_ROLE}(?P<gen>{_NAME}n)\s+(?P<noun>{_NOUN_NOMINATIVE})(?:\s+\d+)?"
+    r"(?:\s*\([^)]{0,60}\)\s*:?|\s*:)"
+    # "… Poissa: Ylisiurua Katja ja Ylikoski Jukka Anneli Granströmin muutosehdotus (109.2)
+    # Hyte-koordinaattorin …" (20221291-8): a budget listing whose headers follow a roll-call
+    # list without a period. A decimal item number marks the header there; never after "=".
+    rf"|(?<!=\s)(?P<gen2>{_NAME}n)\s+(?P<noun2>{_NOUN_NOMINATIVE})\s*\(\d+\.\d+\)\s*:?"
+    # "… Poissa: Kari Marko Jäsen Saara Huhmarniemen muutosehdotus: Pieni muutos …"
+    # (20221236-3), "Valtuuston I varapuheenjohtaja Tuovi Ronkaisen vastaesitys: …" (20262412-11):
+    # a header after a roll-call list with no period. An explicit role word plus the nominative
+    # noun and a colon mark it there; never after "=".
+    rf"|(?<!=\s)(?<![\wåäö])(?:[Jj]äsen|[Vv]arajäsen|[Vv]altuutettu|(?:[Vv]ara)?[Pp]uheenjohtaja)n?\s+"
+    rf"(?P<gen3>{_NAME}n)\s+(?P<noun3>{_NOUN_NOMINATIVE})\s*:)"
 )
 # 4. "jäsen Sahiluoma ehdotti, että asia palautetaan valmisteluun" (2023199-19),
 #    "Kunnanhallituksen puheenjohtaja Anna Sahiluoma esitti, että kunnanhallitus pyytää asian
@@ -505,7 +522,21 @@ _THAT_RE = re.compile(
     rf"(?:(?:{_ROLE}\s+)?(?P<name>{_NAME})|{_ROLE}\s+(?P<sname>{_SURNAME}))\s+(?:ehdotti|esitti),?\s+että\s+"
     r"(?P<clause>[^.]{3,400})"
 )
-_THAT_KIND = [("palautusehdotus", r"palaut"), ("poydallepanoehdotus", r"pöydä|pöydälle")]
+# The kind comes from the verb phrase that governs the clause, within its first words
+# ("asia palautetaan valmisteluun", "kunnanhallitus pyytää asian palauttamista", "asia jätetään
+# pöydälle"), never from a word anywhere in it: "…edellyttää HSL:ää seuraamaan asiakaspalautetta"
+# (Vantaa 2641326) is an amendment, and "a-kohta muutetaan …, jonka osalta asia jätetään
+# pöydälle" (2534031) an amendment with a partial tabling.
+_THAT_KIND = [
+    ("palautusehdotus", re.compile(
+        r"(?:[\wåäö-]+\s+){0,4}?(?:palautetaan|palautettaisiin|pyytää\s+(?:asian\s+)?palauttamista)\b"
+    )),
+    ("poydallepanoehdotus", re.compile(
+        r"(?:[\wåäö-]+\s+){0,4}?(?:(?:jätetään|jätettäisiin|pannaan|pantaisiin)\s+pöydälle|pöydätään)\b"
+    )),
+]
+# A clause about one point of the decision ("a-kohta …", "kohta 3 …") is an amendment.
+_THAT_PART_RE = re.compile(r"^\W*(?:[\wåäö-]+\s+){0,2}?\S*kohd?\w*\b", re.IGNORECASE)
 
 # Where a proposal's text ends: the vote, the chair's next step, or a seconding sentence.
 # `Päätös` only as the section label: a proposal that opens "Päätösehdotuksen kohta 1 …" was
@@ -565,8 +596,14 @@ _OBJECT_RE = re.compile(rf"\w*(?:{_OBJECT_STEMS})\w*|\bsitä\b", re.IGNORECASE)
 _GENITIVE_OWNER_RE = re.compile(
     rf"(?:(?P<full>{_NAME}n)|(?P<sur>{_SURNAME}n))\s+(?:tekemä\w*\s+)?(?:{_NOUN}|\w*(?:ehdotu|esity)\w*)"
 )
+# "kannatti Kim Åströmin muutosesitystä", "kannatti jäsen Laihon tekemää ehdotusta",
+# "kannatti ehdotusta": the object comes after the verb, so the seconders are before it.
+_POST_OBJECT_RE = re.compile(
+    rf"(?:{_ROLE}\s+)?(?:(?:{_NAME}n|{_SURNAME}n)\s+)?(?:tekemä\w*\s+)?(?i:\w*(?:{_OBJECT_STEMS})\w*)"
+)
+# "Valtuutettu Partanen kannatti …" (2022102-9): the role word is whole, never a name.
 _NAME_ROLE_RE = re.compile(
-    r"\b(?:[Jj]äsen(?:et)?|[Vv]arajäsen(?:et)?|[Vv]altuutetu?t?|[Vv]aravaltuutetu?t?|"
+    r"\b(?:[Jj]äsen(?:et)?|[Vv]arajäsen(?:et)?|[Vv]altuutet(?:tu|ut)|[Vv]aravaltuutet(?:tu|ut)|"
     r"[Pp]uheenjohtaja|[Vv]arapuheenjohtaja|myös|seuraavat?)\b"
 )
 _NAME_RUN_RE = re.compile(r"[A-ZÅÄÖ][\wåäö'-]+(?:\s+(?:[A-ZÅÄÖ][\wåäö'-]+|[A-ZÅÄÖ]\.)){0,2}")
@@ -639,15 +676,18 @@ def parse_proposals(kasittely: str | None) -> list[dict]:
         if kind:
             found.append((m.start(), m.end(), m.group("name"), kind, {}))
     for m in _GENITIVE_HEADER_RE.finditer(kasittely):
-        kind = _proposal_kind(m.group("noun"))
+        kind = _proposal_kind(m.group("noun") or m.group("noun2") or m.group("noun3"))
         if kind:
             # The genitive as written; `crawl._attribute_proposals` resolves it with the roster.
-            found.append((m.start(), m.end(), m.group("gen"), kind, {"_genitive": True}))
+            gen = m.group("gen") or m.group("gen2") or m.group("gen3")
+            found.append((m.start(), m.end(), gen, kind, {"_genitive": True}))
     for m in _THAT_RE.finditer(kasittely):
         clause = m.group("clause")
         if re.search(r"äänest|valitaan|nimetään|valittaisiin", clause, re.IGNORECASE):
             continue
-        kind = next((k for k, p in _THAT_KIND if re.search(p, clause, re.IGNORECASE)), None)
+        if _THAT_PART_RE.match(clause):
+            continue
+        kind = next((k for k, p in _THAT_KIND if p.match(clause)), None)
         if kind:
             extra = {"named_by": "surname"} if m.group("sname") else {}
             found.append((m.start(), m.start("clause"), m.group("name") or m.group("sname"), kind, extra))
@@ -768,11 +808,18 @@ def _attach_seconders(out: list[dict], positions: list, seconding: list[dict], k
     for s in seconding:
         pre, post = s["pre"], s["post"]
         # A lone word before the verb is the object, misspelt or not ("Muutosehdostusta
-        # kannattivat …", "Toivomuspontta kannatti …"); a seconder comes with a role or a full name.
-        if _OBJECT_RE.search(pre) or len(pre.split()) == 1:
+        # kannattivat …", "Toivomuspontta kannatti …") — unless the object follows the verb:
+        # "Valtanen kannatti Kim Åströmin muutosesitystä." (20241829-3) names the seconder
+        # by surname and the proposer in the genitive after the verb.
+        object_after = bool(_POST_OBJECT_RE.match(post))
+        if not object_after and (_OBJECT_RE.search(pre) or len(pre.split()) == 1):
             names, clause = _name_list(post), pre      # "Ehdotusta kannattivat A, B ja C."
         else:
             names, clause = _name_list(pre), post      # "Jäsen Rehn-Kivi kannatti jäsen X:n ehdotusta."
+        # A name written before a proposal noun ("Kim Åströmin muutosesitystä") is that
+        # proposal's author, never a seconder.
+        owners = {m.group(0).rsplit(None, 1)[0] for m in _GENITIVE_OWNER_RE.finditer(f"{pre} {post}")}
+        names = [n for n in names if not any(o.endswith(n) or n.endswith(o) for o in owners)]
         if not names:
             continue
         target = None
@@ -798,8 +845,15 @@ def _attach_seconders(out: list[dict], positions: list, seconding: list[dict], k
                     target = nearest
         if target is None:
             continue
+        proposer = out[target]["proposer"]
         for name in names:
-            if name not in out[target]["seconders"] and _name_tokens(name) != _name_tokens(out[target]["proposer"]):
+            # A proposer never seconds their own proposal: "Åströmin" or "Kim Åström" against
+            # Kim Åström's proposal is a misread, dropped.
+            if _name_tokens(name) == _name_tokens(proposer) or (
+                len(name.split()[-1]) >= 5 and _genitive_matches(name, proposer)
+            ):
+                continue
+            if name not in out[target]["seconders"]:
                 out[target]["seconders"].append(name)
 
 

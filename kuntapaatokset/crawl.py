@@ -33,7 +33,7 @@ from .parse import (
     parse_meeting,
     parse_participants,
 )
-from .roster import Roster, genitive_candidates
+from .roster import Roster, genitive_candidates, normalize
 from .votepdf import is_vote_attachment, parse_vote_pdf, pdf_text, report_meeting_date
 
 # Where the record is read from and written to: `$KUNTAPAATOKSET_DATA` when set (a dataset kept
@@ -264,6 +264,57 @@ def _resolve_signers(initiative: dict, roster: Roster) -> None:
         ]
 
 
+def _first_last(name: str, roster: Roster, pool_full: dict[str, str]) -> str:
+    """`name` as "Etunimi Sukunimi", the order introductions use. A two-token name that
+    matches the roster or the meeting's Osallistujat rows (both "Sukunimi Etunimi") exactly as
+    written is surname-first ("(Kaurila Matti)" in a header, "Liljequist Kim" in a list) and is
+    turned round; anything else stays as written."""
+    tokens = name.split()
+    if len(tokens) != 2:
+        return name
+    n = normalize(name)
+    if n in roster._by_name or n in pool_full:
+        return f"{tokens[1]} {tokens[0]}"
+    return name
+
+
+def _validate_seconders(proposals: list[dict], roster: Roster, participants) -> list[dict]:
+    """Keep a seconder only where the roster or the meeting's Osallistujat rows know the name.
+
+    A seconder is read from prose, so a misspelt object ("Lisäksi"), a cut name ("San") or a
+    role word can pass the name pattern; a wrong person is worse than a missing one. An unknown
+    name is dropped from `seconders` and listed in the proposal's `unresolved`."""
+    pool = prosevotes.voting_pool(participants or [])
+    _, by_full = prosevotes._index(pool)
+    out = []
+    for p in proposals:
+        seconders, unresolved = [], list(p.get("unresolved") or [])
+        for s in p.get("seconders") or []:
+            n = normalize(s)
+            tokens = n.split()
+            known = (
+                roster.party(s)
+                or n in by_full
+                or (len(tokens) == 2 and f"{tokens[1]} {tokens[0]}" in by_full)
+            )
+            if known:
+                s = _first_last(s, roster, by_full)
+                if s not in seconders:
+                    seconders.append(s)
+            elif s not in unresolved:
+                unresolved.append(s)
+        p = {**p, "seconders": seconders}
+        if p.get("proposer") and p.get("source") == "introduction":
+            written = p["proposer"]
+            p["proposer"] = _first_last(written, roster, by_full)
+            if p["proposer"] != written:
+                p.setdefault("proposer_written", written)
+        if unresolved:
+            p["unresolved"] = unresolved
+        out.append(p)
+    return out
+
+
 def _merge(a: list | None, b: list | None) -> list:
     """`a` then the items of `b` not already in it."""
     out = list(a or [])
@@ -472,7 +523,11 @@ def apply_item(
         # against the meeting's Osallistujat rows like a surname roll call, unique or not at all.
         ctx = (participants() if participants else None) or {}
         proposals = _resolve_proposal_surnames(proposals, ctx.get("meeting"))
-    item["proposals"] = _attribute_proposals(proposals, roster)
+    attributed = _attribute_proposals(proposals, roster)
+    if any(p.get("seconders") or p.get("source") == "introduction" for p in attributed):
+        ctx = (participants() if participants else None) or {}
+        attributed = _validate_seconders(attributed, roster, ctx.get("meeting"))
+    item["proposals"] = attributed
     if re.search(r"aloit", item.get("title") or "", re.IGNORECASE):
         initiative = parse_initiative(parsed["text"], item["title"])
         if initiative:

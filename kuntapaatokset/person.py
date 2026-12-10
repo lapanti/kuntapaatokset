@@ -74,6 +74,8 @@ _KIND_SIDE = {
     "jatkokasittelyehdotus": "jatkokasittely",
     "evastysehdotus": "evastys",
 }
+# A label naming a proposal as what its side is without or against.
+_NEGATED_RE = re.compile(r"\b(?:ilman|ei|eikä|hylkää\w*|hylkäämis\w*|vastaan)\b", re.IGNORECASE)
 # The label wording of a procedural move, for rounds whose two kinds do not tell the sides apart.
 _MOVE_LABEL = {"palautusehdotus": r"palaut", "poydallepanoehdotus": r"pöydä"}
 
@@ -358,12 +360,20 @@ def proposal_outcome(
     ]
     surname_ok = surname_re is not None and not namesakes
 
-    def names_this(label: str | None) -> bool:
+    def naming(label: str | None) -> int:
+        """1 where the label is for the proposal, -1 where it names it as what the side is
+        without or against ("pohjaehdotusta ilman Matti Kaurilan evästystä", 20252056-3),
+        0 where it does not name it."""
         if not label:
-            return False
-        named = bool(full_re and full_re.search(label)) or bool(surname_ok and surname_re.search(label))
+            return 0
+        m = (full_re and full_re.search(label)) or (surname_ok and surname_re.search(label))
         label_kind = _proposal_kind(label)
-        return named and (label_kind is None or label_kind == proposal.get("kind"))
+        if not m or not (label_kind is None or label_kind == proposal.get("kind")):
+            return 0
+        return -1 if _NEGATED_RE.search(label[: m.start()]) else 1
+
+    def names_this(label: str | None) -> bool:
+        return naming(label) == 1
     starts = []
     for p in item.get("proposals") or []:
         probe = (p.get("text") or "")[:40]
@@ -393,8 +403,10 @@ def proposal_outcome(
         side = None
         if names_this(direction.get("jaa_label")):
             side = "JAA"
-        elif names_this(direction.get("ei_label")):
+        elif names_this(direction.get("ei_label")) or naming(direction.get("jaa_label")) == -1:
             side = "EI"
+        elif naming(direction.get("ei_label")) == -1:
+            side = "JAA"
         elif proposal.get("kind") in _MOVE_LABEL and len(same_kind) == 1 and (
             sum(bool(re.search(_MOVE_LABEL[proposal["kind"]], direction.get(f"{s}_label") or "", re.IGNORECASE))
                 for s in ("jaa", "ei")) == 1
