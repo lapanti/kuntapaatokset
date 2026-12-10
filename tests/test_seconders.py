@@ -37,7 +37,7 @@ class SecondersTest(unittest.TestCase):
 
     def test_subject_first_surname_resolved(self):
         (p,) = _apply(AH_2023199_19, participants=AH_PARTICIPANTS)["proposals"]
-        self.assertEqual(p["seconders"], ["Rehn-Kivi Satu"])
+        self.assertEqual(p["seconders"], ["Satu Rehn-Kivi"])
 
     def test_relative_clause_in_the_introduction(self):
         # 2022125-6, Länsi-Uusimaa aluehallitus.

@@ -123,7 +123,7 @@ class ProposalFormsTest(unittest.TestCase):
 
     def test_surname_only_resolved_from_participants(self):
         (p,) = _apply(AH_2023199_19, participants=AH_PARTICIPANTS)["proposals"]
-        self.assertEqual((p["proposer"], p["proposer_written"], p["kind"]), ("Sahiluoma Anna", "Sahiluoma", "palautusehdotus"))
+        self.assertEqual((p["proposer"], p["proposer_written"], p["kind"]), ("Anna Sahiluoma", "Sahiluoma", "palautusehdotus"))
 
     def test_two_texts_by_one_proposer_are_two_proposals(self):
         # 20262403-6: Kaurila's separate budget amendments.
