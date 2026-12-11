@@ -134,13 +134,70 @@ def parse_meeting(page: str) -> dict:
             continue
         ordinal = item_id.split("-")[-1]
         items.append({"id": item_id, "ordinal": ordinal, "title": text})
-    return {
+    meeting = {
         "title": title,
         "body": meta.group("body").strip() if meta else None,
         "doctype": meta.group("doctype") if meta else None,
         "date": _iso_date(meta.group("date")) if meta else None,
         "items": items,
     }
+    nonpublic = parse_nonpublic_items(page)
+    if nonpublic:
+        meeting["nonpublic_items"] = nonpublic
+    return meeting
+
+
+# Located by its caption, which both page layouts share: `<table class='tbl meetingitems'>` and
+# the 2026 `<table class='data-part-table'>`.
+_MEETINGITEMS_TABLE_RE = re.compile(
+    r"<table[^>]*>\s*<caption[^>]*>\s*Kokousasiat\s*</caption>.*?</table>", re.DOTALL
+)
+_ROW_RE = re.compile(r"<tr class='trDat[^']*'>(.*?)(?=<tr\b|</table>)", re.DOTALL)
+_CELL_RE = re.compile(r"<td[^>]*>(.*?)</td>", re.DOTALL)
+# "Hankintapäätös, salassapitoperuste Laki …", "… hankinta, salassapitoperuste: Laki …",
+# "Työsuojeluasian käsittelyprosessi (salassapitoperuste: laki …)".
+_GROUND_RE = re.compile(r"[\s,]*(?P<open>\()?\s*salassapitoperuste:?\s+(?P<ground>.*)$", re.IGNORECASE)
+
+
+def _ground(match: re.Match) -> str:
+    """The stated ground, less the closing parenthesis of a "(salassapitoperuste: …)" wrapper."""
+    ground = match.group("ground").strip()
+    if match.group("open") and ground.count(")") > ground.count("("):
+        ground = re.sub(r"\)\.?$", "", ground).strip()
+    return ground
+
+
+def parse_nonpublic_items(page: str) -> list[dict]:
+    """Agenda rows with no item page: an item kept secret (salassa pidettävä) is listed by
+    number and heading only. Each row is `{"number", "after", "title", "ground"}`: `number` is
+    the table's first column (Pykälä or Asianro), `after` the id of the linked item listed just
+    before it (None at the top), `ground` the stated salassapitoperuste (None when not given).
+    Kept apart from `items`, which all have an item page to crawl."""
+    table = _MEETINGITEMS_TABLE_RE.search(repair_encoding(page))
+    if not table:
+        return []
+    clean = lambda s: re.sub(r"\s+", " ", html.unescape(_TAG.sub(" ", s))).strip()
+    out: list[dict] = []
+    after = None
+    for row in _ROW_RE.findall(table.group(0)):
+        link = _ITEM_LINK_RE.search(row)
+        if link:
+            after = link.group(1)
+            continue
+        cells = [clean(c) for c in _CELL_RE.findall(row)]
+        heading = cells[-1] if cells else ""
+        if not heading:
+            continue
+        match = _GROUND_RE.search(heading)
+        title = heading[: match.start()].strip() if match else heading
+        ground = _ground(match) if match else ""
+        out.append({
+            "number": cells[0] if len(cells) > 1 and cells[0] else None,
+            "after": after,
+            "title": title or heading,
+            "ground": ground or None,
+        })
+    return out
 
 
 # Located by its caption, which both page layouts share: `<table class='tbl participants'>` and
