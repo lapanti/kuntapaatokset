@@ -1,6 +1,7 @@
 """The oncloudos meeting page: body, document type and date from the page title."""
 
 import unittest
+from collections.abc import Sequence
 
 from kuntapaatokset.parse import parse_meeting
 
@@ -31,7 +32,7 @@ class MeetingTitleTest(unittest.TestCase):
         self.assertEqual((m["body"], m["doctype"], m["date"]), (None, None, None))
 
 
-def _agenda(rows: list[tuple[str, str]], layout: str = "2026") -> str:
+def _agenda(rows: Sequence[tuple[str, str]], layout: str = "2026") -> str:
     """A meeting page whose Kokousasiat table holds `(number, title cell)` rows."""
     if layout == "2026":
         table = "<table class='data-part-table' cellSpacing='0'><caption class='data-part-table-caption'>Kokousasiat</caption>"
@@ -49,11 +50,11 @@ def _link(item_id: str, title: str) -> str:
 
 
 class NonpublicItemsTest(unittest.TestCase):
-    ROWS = [
+    ROWS = (
         ("11", _link("900-1", "Kokouksen laillisuus")),
         ("12", "Kuvitteellinen hankinta, salassapitoperuste: Laki viranomaisten toiminnan julkisuudesta (621&frasl;1999)"),
         ("13", _link("900-2", "Talousarvio")),
-    ]
+    )
 
     def test_an_unlinked_row_is_kept_apart_from_items(self):
         for layout in ("2026", "tbl"):
