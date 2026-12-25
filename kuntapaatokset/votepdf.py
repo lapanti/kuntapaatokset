@@ -128,9 +128,10 @@ _VOTERS_START = "Äänet äänestäjittäin"
 # continuation line matches nothing. "Limnéll Jarno    (Ei äänestänyt)" is not a vote.
 # Länsi-Uusimaa follows the outcome with its label, "Kajava Henna   Jaa (toivomusta ei
 # hyväksytä)", which may wrap or share its line with the page number ("Ei (toivomus    1/ 2"),
-# so anything from an opening parenthesis on is allowed after the outcome.
+# so anything from an opening parenthesis on is allowed after the outcome. Some reports print the
+# outcomes in capitals ("Elo Simon   EI"); no other case is accepted, as prose may end in "ei".
 _VOTER_RE = re.compile(
-    r"^\s*(?P<name>\S.*?)\s+(?P<outcome>Jaa|Ei|Tyhjä)(?:\s+\(.*)?\s*$", re.MULTILINE
+    r"^\s*(?P<name>\S.*?)\s+(?P<outcome>Jaa|JAA|Ei|EI|Tyhjä|TYHJÄ)(?:\s+\(.*)?\s*$", re.MULTILINE
 )
 _PAREN_RE = re.compile(r"\s*\(.*$")
 # A voter whose outcome wraps past a page footer: "Vuornos Henrik      1 / 2jatketaan)" then
@@ -263,7 +264,9 @@ def _find(block: str, headings: tuple[str, ...]) -> tuple[int, int]:
         return (-1, -1)
     m = min(found, key=lambda m: m.start())
     return (m.start(), m.end())
-_REPORT_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<party>\S+)\s*$")
+# A note may follow the party: "Tarja Eklund   sdp (ilmoitti äänen suullisesti)". The heading the
+# name stands under is still its outcome.
+_REPORT_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<party>\S+)(?:\s+\([^()]*\))?\s*$")
 # A voter printed without a party column (a sitoutumaton, or a name so long the layout left
 # one space): two or more capitalised words and nothing else.
 _REPORT_LONE_NAME_RE = re.compile(r"^\s*(?P<name>[A-ZÅÄÖ][\wåäö'-]*(?:\s+[\wåäö'-]+)+)\s*$")
@@ -509,7 +512,7 @@ def parse_vote_pdf(text: str) -> list[dict]:
             name = _PAGE_MARK_RE.sub("", _PAREN_RE.sub("", m.group("name")))
             name = re.sub(r"\s+", " ", name).strip()
             if name:
-                vote[_OUTCOME_KEY[m.group("outcome")]].append(name)
+                vote[_OUTCOME_KEY[m.group("outcome").capitalize()]].append(name)
         totals = {}
         total_lines: dict[str, tuple[int, str | None, str, int]] = {}
         for key in _TOTAL_RE:
