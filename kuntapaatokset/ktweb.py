@@ -752,7 +752,7 @@ class Engine:
     """The crawl-facing interface; `crawl.engine_for` returns one per municipality."""
 
     def bodies(self, muni: Municipality, fetcher) -> list[dict]:
-        bodies = parse_bodies(fetcher.get(script_url(muni, "pk_tek_tweb.htm")))
+        bodies = parse_bodies(fetcher.get(script_url(muni, "pk_tek_tweb.htm"), force=True))
         since, until = self._window(muni)
         for b in bodies:
             b["url"] = meetings_url(muni, b["id"], since, until)
@@ -766,7 +766,7 @@ class Engine:
 
     def body_page(self, muni: Municipality, fetcher, body_id: str) -> dict:
         since, until = self._window(muni)
-        return parse_body_page(fetcher.get(meetings_url(muni, body_id, since, until)))
+        return parse_body_page(fetcher.get(meetings_url(muni, body_id, since, until), force=True))
 
     def meeting(self, muni: Municipality, fetcher, meeting_id: str) -> dict:
         url = script_url(muni, "pk_asil_tweb.htm", bid=meeting_id)

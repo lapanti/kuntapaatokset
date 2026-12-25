@@ -42,16 +42,20 @@ DATA_ROOT = Path(os.environ.get("KUNTAPAATOKSET_DATA") or Path(__file__).resolve
 
 
 class OncloudosEngine:
-    """Dynasty/CloudOS: `DREQUEST.PHP?page=…&id=…` pages, parsed by `parse`."""
+    """Dynasty/CloudOS: `DREQUEST.PHP?page=…&id=…` pages, parsed by `parse`.
+
+    In every engine the two list pages, `bodies` and `body_page`, are read past the cache: a new
+    body or meeting shows up only there, so a cached copy hides it.
+    """
 
     def bodies(self, muni: Municipality, fetcher: Fetcher) -> list[dict]:
-        bodies = parse_bodies(fetcher.get(muni.url(page="meeting_frames")))
+        bodies = parse_bodies(fetcher.get(muni.url(page="meeting_frames"), force=True))
         for b in bodies:
             b["url"] = muni.url(page="meetings", id=b["id"])
         return bodies
 
     def body_page(self, muni: Municipality, fetcher: Fetcher, body_id: str) -> dict:
-        return parse_body_page(fetcher.get(muni.url(page="meetings", id=body_id)))
+        return parse_body_page(fetcher.get(muni.url(page="meetings", id=body_id), force=True))
 
     def meeting(self, muni: Municipality, fetcher: Fetcher, meeting_id: str) -> dict:
         url = muni.url(page="meeting", id=meeting_id)
@@ -822,13 +826,18 @@ def crawl_meeting(
     *,
     body: str | None = None,
     term_memo: dict | None = None,
+    refetch: bool = False,
 ) -> dict:
     """Crawl one meeting and all its agenda items, attaching party tallies to votes.
 
     `body` is the body name the meetings list gave, when the caller has it: the file then
     lands in the folder `crawl_body` checks for resumability, whatever the meeting page
     calls the session. The meeting's own `body` field still records what its page says.
+
+    `refetch` reads every page of the meeting past the cache.
     """
+    if refetch:
+        fetcher = fetcher.fresh()
     engine = engine_for(muni)
     meeting = engine.meeting(muni, fetcher, meeting_id)
     meeting["id"] = meeting_id
@@ -876,6 +885,11 @@ def crawl_meeting(
     return meeting
 
 
+def _is_agenda(path: Path) -> bool:
+    """Whether the stored meeting is an agenda or draft minutes (Esityslista), not the minutes."""
+    return json.loads(path.read_text(encoding="utf-8")).get("doctype") == "Esityslista"
+
+
 def crawl_body(
     muni: Municipality,
     fetcher: Fetcher,
@@ -886,8 +900,9 @@ def crawl_body(
 ) -> dict:
     """Crawl all meetings of one body (valtuusto, hallitus, a lautakunta, ...).
 
-    Resumable: meetings already on disk are skipped unless `force`. `limit` crawls only the
-    most recent N meetings (the list is newest-first).
+    Resumable: meetings whose minutes are on disk are skipped unless `force`. One stored as an
+    agenda is refetched, because the portal publishes the minutes under the same id and page.
+    `limit` crawls only the most recent N meetings (the list is newest-first).
     """
     info = engine_for(muni).body_page(muni, fetcher, body_id)
     body_slug = _slug(info["body"] or f"body-{body_id}")
@@ -895,21 +910,28 @@ def crawl_body(
     if limit is not None:
         meeting_ids = meeting_ids[:limit]
 
-    crawled, skipped, vote_items = 0, 0, 0
+    crawled, refetched, skipped, vote_items = 0, 0, 0, 0
     term_memo: dict = {}
     for mid in meeting_ids:
         out = DATA_ROOT / muni.slug / "meetings" / body_slug / f"{mid}.json"
-        if out.exists() and not force:
+        agenda = out.exists() and _is_agenda(out)
+        if out.exists() and not agenda and not force:
             skipped += 1
             continue
-        meeting = crawl_meeting(muni, fetcher, mid, body=info["body"], term_memo=term_memo)
-        crawled += 1
+        meeting = crawl_meeting(
+            muni, fetcher, mid, body=info["body"], term_memo=term_memo, refetch=agenda
+        )
+        if agenda:
+            refetched += 1
+        else:
+            crawled += 1
         vote_items += sum(1 for it in meeting["items"] if it["votes"])
     return {
         "body": info["body"],
         "body_id": body_id,
         "total_meetings": len(info["meeting_ids"]),
         "crawled": crawled,
+        "refetched": refetched,
         "skipped": skipped,
         "items_with_votes": vote_items,
     }
