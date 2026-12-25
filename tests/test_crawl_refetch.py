@@ -91,6 +91,15 @@ class RefetchTest(unittest.TestCase):
         self.assertEqual((summary["refetched"], summary["skipped"]), (0, 1))
         self.assertEqual(self.portal.requested, ["list"])
 
+    def test_a_stored_meeting_of_unknown_type_is_refetched(self):
+        self.portal.pages = {"list": "7", "m7": "Pöytäkirja", "7-1": "päätös"}
+        self.crawl()
+        path = Path(self.tmp.name) / "data/test/meetings/valtuusto/7.json"
+        path.write_text(json.dumps({**self.stored("7"), "doctype": None}), encoding="utf-8")
+
+        self.assertEqual(self.crawl()["refetched"], 1)
+        self.assertEqual(self.stored("7")["doctype"], "Pöytäkirja")
+
     def test_a_meeting_listed_after_the_first_crawl_is_found(self):
         self.portal.pages = {"list": "7", "m7": "Pöytäkirja", "7-1": "päätös"}
         self.crawl()

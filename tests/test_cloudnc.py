@@ -60,6 +60,10 @@ class CloudncTest(unittest.TestCase):
         self.assertEqual(meeting["items"][1]["ordinal"], "82")
         self.assertEqual(cloudnc.meeting_id_of(MEETING_PAGE), "13103")
 
+    def test_agenda_heading_carries_a_section_sign(self):
+        page = MEETING_PAGE.replace("<h2> Pöytäkirja ", "<h2>\n    § Esityslista\n    ")
+        self.assertEqual(cloudnc.parse_meeting(page)["doctype"], "Esityslista")
+
     def test_item_sections_skip_history(self):
         item = cloudnc.parse_item(ITEM_PAGE)
         self.assertEqual(item["sections"]["paatos"], "Aluevaltuusto hyväksyi talousarvion.")

@@ -95,7 +95,8 @@ def meeting_links(page: str, body_slug: str) -> list[str]:
 
 # "Aluevaltuusto, kokous 9.12.2024"
 _MEETING_H1_RE = re.compile(r"^(?P<body>.+?),\s*kokous\s+(?P<date>\d{1,2}\.\d{1,2}\.\d{4})", re.IGNORECASE)
-_DOCTYPE_RE = re.compile(r"<h2[^>]*>\s*(Pöytäkirja|Esityslista)\b", re.IGNORECASE)
+# "Pöytäkirja", but "§ Esityslista"
+_DOCTYPE_RE = re.compile(r"<h2[^>]*>\s*(?:§\s*)?(Pöytäkirja|Esityslista)\b", re.IGNORECASE)
 _ITEM_LINK_RE = re.compile(
     rf'href="/{LANG}/content/(?P<item>\d+)/(?P<meeting>\d+)"[^>]*>(?P<title>.*?)</a>', re.DOTALL
 )
