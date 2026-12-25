@@ -886,8 +886,10 @@ def crawl_meeting(
 
 
 def _is_agenda(path: Path) -> bool:
-    """Whether the stored meeting is an agenda or draft minutes (Esityslista), not the minutes."""
-    return json.loads(path.read_text(encoding="utf-8")).get("doctype") == "Esityslista"
+    """Whether the stored meeting is an agenda or draft minutes, not the minutes. A page whose
+    type was not recognised counts as one: refetching it costs a few requests, skipping it
+    could hide the minutes for good."""
+    return json.loads(path.read_text(encoding="utf-8")).get("doctype") != "Pöytäkirja"
 
 
 def crawl_body(
