@@ -200,6 +200,16 @@ Hertell Sirpa              Ei
         self.assertEqual(second["ei"], ["Limnéll Jarno"])
         self.assertEqual(second["direction"]["jaa_label"], "Keronen 7.4")
 
+    def test_outcomes_in_capitals(self):
+        text = SINGLE_LABEL_BEFORE
+        for name, outcome in (("Rodriguez Elina", "Jaa"), ("Limnell Jarno", "Ei"), ("Aro Olli", "Tyhjä")):
+            line = next(x for x in text.splitlines() if name in x)
+            text = text.replace(line, line.replace(outcome, outcome.upper()))
+        (vote,) = parse_vote_pdf(text)
+        self.assertEqual(vote["jaa"], ["Rodriguez Elina"])
+        self.assertEqual(vote["ei"], ["Limnell Jarno"])
+        self.assertEqual(vote["tyhja"], ["Aro Olli"])
+
     def test_no_anchor_means_no_votes(self):
         self.assertEqual(parse_vote_pdf("Kokousasia PDF-muodossa\n"), [])
 
@@ -391,6 +401,15 @@ class VantaaReportTest(unittest.TestCase):
         self.assertEqual(vote["tyhja"], ["Niikko"])
         self.assertEqual(vote["totals"], {"jaa": 1, "ei": 1, "tyhja": 1})
         self.assertNotIn("kylla_means_jaa", vote)
+
+    def test_note_after_the_party(self):
+        report = VANTAA_REPORT.replace(
+            "Sirpa Siru Kauppinen        vihr\n",
+            "Sirpa Siru Kauppinen        vihr (ilmoitti äänen suullisesti)\n",
+        )
+        first, _ = parse_vote_pdf(report)
+        self.assertEqual(first["jaa"], ["Riku Aalto", "Sirpa Siru Kauppinen"])
+        self.assertEqual(first["recorded_parties"]["jaa"], ["sdp", "vihr"])
 
     def test_party_codes(self):
         from kuntapaatokset.votepdf import _party_code
