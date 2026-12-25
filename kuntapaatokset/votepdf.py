@@ -511,7 +511,9 @@ def parse_vote_pdf(text: str) -> list[dict]:
         for m in _VOTER_RE.finditer(voters):
             name = _PAGE_MARK_RE.sub("", _PAREN_RE.sub("", m.group("name")))
             name = re.sub(r"\s+", " ", name).strip()
-            if name:
+            # When the next vote's order header is not recognised, this block runs on into it, and
+            # its "/ Tyhjä" end looks like a voter: "osin)/ Tyhjä", "… Ei vastaan / Tyhjä".
+            if name and "/" not in name:
                 vote[_OUTCOME_KEY[m.group("outcome").capitalize()]].append(name)
         totals = {}
         total_lines: dict[str, tuple[int, str | None, str, int]] = {}
