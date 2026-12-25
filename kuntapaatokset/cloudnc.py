@@ -257,6 +257,9 @@ def _stored_url(muni: Municipality, meeting_id: str) -> str | None:
 class Engine:
     """The crawl-facing interface; `crawl.engine_for` returns one per municipality."""
 
+    # The minutes replace the agenda on the same page, but the page then carries a new meeting id.
+    new_id_for_minutes = True
+
     def bodies(self, muni: Municipality, fetcher) -> list[dict]:
         bodies = parse_bodies(fetcher.get(f"{base(muni)}/{LANG}/Toimielimet", force=True))
         for b in bodies:
@@ -272,6 +275,9 @@ class Engine:
         for path in links:
             url = f"{base(muni)}{path}"
             mid = meeting_id_of(fetcher.get(url))
+            if mid is None:
+                # The cached copy may predate the item list, or be an error page.
+                mid = meeting_id_of(fetcher.get(url, force=True))
             if mid is None:
                 print(f"  WARNING {url}: no item links, so no meeting id; skipped", file=sys.stderr)
                 continue
@@ -291,8 +297,11 @@ class Engine:
                 f"CloudNC meeting {meeting_id} is unknown; crawl it through its body "
                 f"(`body -m {muni.slug} --id <body slug>`), which learns its page"
             )
-        meeting = parse_meeting(fetcher.get(url))
+        page = fetcher.get(url)
+        meeting = parse_meeting(page)
         meeting["url"] = url
+        # Not always the id asked for: see `new_id_for_minutes`.
+        meeting["id"] = meeting_id_of(page) or meeting_id
         return meeting
 
     def item_url(self, muni: Municipality, item: dict) -> str:

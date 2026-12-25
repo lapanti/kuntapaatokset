@@ -92,7 +92,10 @@ def engine_for(muni: Municipality):
 
 def _write_json(path: Path, obj: dict | list) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Through a temporary file, so an interrupted run never leaves half a JSON behind.
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
     return path
 
 
@@ -834,13 +837,19 @@ def crawl_meeting(
     lands in the folder `crawl_body` checks for resumability, whatever the meeting page
     calls the session. The meeting's own `body` field still records what its page says.
 
-    `refetch` reads every page of the meeting past the cache.
+    `refetch` reads every page of the meeting past the cache. It raises `EmptyMeeting` instead of
+    replacing the stored file with a meeting that lists no items.
+
+    The meeting is stored under the id its page carries, which on CloudNC can differ from
+    `meeting_id`.
     """
     if refetch:
         fetcher = fetcher.fresh()
     engine = engine_for(muni)
     meeting = engine.meeting(muni, fetcher, meeting_id)
-    meeting["id"] = meeting_id
+    if refetch and not meeting["items"]:
+        raise EmptyMeeting("the page lists no items")
+    meeting.setdefault("id", meeting_id)
     # Attribute with the roster of this meeting's council term (None if it predates all terms).
     roster = roster_for_meeting(muni, load_rosters(muni), meeting) or Roster({})
     body_slug = _slug(body or meeting.get("body") or "unknown")
@@ -881,15 +890,42 @@ def crawl_meeting(
             participants=participants,
         )
 
-    _write_json(DATA_ROOT / muni.slug / "meetings" / body_slug / f"{meeting_id}.json", meeting)
+    out = _write_json(DATA_ROOT / muni.slug / "meetings" / body_slug / f"{meeting['id']}.json", meeting)
+    if getattr(engine, "new_id_for_minutes", False):
+        _drop_replaced_agenda(out, meeting)
     return meeting
 
 
-def _is_agenda(path: Path) -> bool:
+class EmptyMeeting(Exception):
+    """A refetched meeting page lists no items: an error page, not a newer version."""
+
+
+def _read_stored(path: Path) -> dict:
+    """The meeting in `path`, or {} for a file an interrupted run cut short."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+
+
+def _is_agenda(meeting: dict) -> bool:
     """Whether the stored meeting is an agenda or draft minutes, not the minutes. A page whose
-    type was not recognised counts as one: refetching it costs a few requests, skipping it
-    could hide the minutes for good."""
-    return json.loads(path.read_text(encoding="utf-8")).get("doctype") != "Pöytäkirja"
+    type was not recognised, and an unreadable file, count as one: refetching costs a few
+    requests, skipping could hide the minutes for good."""
+    return meeting.get("doctype") != "Pöytäkirja"
+
+
+def _drop_replaced_agenda(stored: Path, meeting: dict) -> None:
+    """Remove the agenda that the meeting just stored replaces and that has another id. Left in
+    place, it would be counted as a second meeting. The date has to match too, because two
+    meetings can share one page (`cloudnc.meeting_links`)."""
+    for path in stored.parent.glob("*.json"):
+        other = _read_stored(path)
+        if path == stored or not _is_agenda(other):
+            continue
+        if (other.get("url"), other.get("date")) == (meeting["url"], meeting["date"]):
+            path.unlink()
+            print(f"  {path.stem}: agenda replaced by meeting {meeting['id']}", file=sys.stderr)
 
 
 def crawl_body(
@@ -903,7 +939,8 @@ def crawl_body(
     """Crawl all meetings of one body (valtuusto, hallitus, a lautakunta, ...).
 
     Resumable: meetings whose minutes are on disk are skipped unless `force`. One stored as an
-    agenda is refetched, because the portal publishes the minutes under the same id and page.
+    agenda is refetched, because the portal publishes the minutes on the same page. When that
+    fails, the stored agenda is kept and the crawl goes on.
     `limit` crawls only the most recent N meetings (the list is newest-first).
     """
     info = engine_for(muni).body_page(muni, fetcher, body_id)
@@ -916,13 +953,19 @@ def crawl_body(
     term_memo: dict = {}
     for mid in meeting_ids:
         out = DATA_ROOT / muni.slug / "meetings" / body_slug / f"{mid}.json"
-        agenda = out.exists() and _is_agenda(out)
+        agenda = out.exists() and _is_agenda(_read_stored(out))
         if out.exists() and not agenda and not force:
             skipped += 1
             continue
-        meeting = crawl_meeting(
-            muni, fetcher, mid, body=info["body"], term_memo=term_memo, refetch=agenda
-        )
+        try:
+            meeting = crawl_meeting(
+                muni, fetcher, mid, body=info["body"], term_memo=term_memo, refetch=agenda
+            )
+        except (requests.RequestException, EmptyMeeting) as exc:
+            if not agenda:
+                raise
+            print(f"  WARNING {mid}: refetch failed, the stored agenda is kept: {exc}", file=sys.stderr)
+            continue
         if agenda:
             refetched += 1
         else:

@@ -337,8 +337,8 @@ data/kirkkonummi/
 ```
 
 Cached HTTP responses go in `.cache/` (gitignored). Re-runs and re-parses hit the cache,
-except for the lists of bodies and meetings and the pages of a meeting stored as an agenda, which
-always come from the portal. Pass `--force` to refetch the rest.
+with two exceptions: the lists of bodies and meetings always come from the portal, and `body`
+refetches the pages of a meeting stored as an agenda. Pass `--force` to refetch the rest.
 
 ## How it maps to the portal
 

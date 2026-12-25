@@ -41,7 +41,9 @@ tallies are attached to each meeting at crawl time using the rosters on disk.
 
 - **Pull new meetings**: re-run `body --id <N>` for the bodies you track. It reads the meeting list
   from the portal and fetches the meetings not on disk, plus those stored as an agenda
-  (Esityslista), whose minutes appear later under the same id. Then re-run `persons`, `analyze` (and `issues` if refreshing the report).
+  (Esityslista), until their minutes appear. Oncloudos keeps the agenda's id; CloudNC gives the
+  minutes a new one, and the crawl replaces the agenda file. A failed refetch prints a warning and
+  keeps the agenda. Then re-run `persons`, `analyze` (and `issues` if refreshing the report).
 - **Catch new bodies / a new term**: re-run `bodies` — newly-created toimielimet appear as new ids. A
   new council election produces a new body set and needs a new roster.
 - **`--force`**: refetch from the network, ignoring cache. Use only when the portal corrected a
