@@ -210,6 +210,17 @@ Hertell Sirpa              Ei
         self.assertEqual(vote["ei"], ["Limnell Jarno"])
         self.assertEqual(vote["tyhja"], ["Aro Olli"])
 
+    def test_an_unread_order_header_is_not_a_voter(self):
+        for header in (
+            "Jaapohja / Ei Aaltonen 369.12. (tiemaksuja koskevin\n               osin)/ Tyhjä",
+            "Jaa lisäys Rodriguez 369.4. Ei vastaan / Tyhjä",
+        ):
+            first, second = parse_vote_pdf(MULTI.replace("Jaa: Kajava / Ei: vastaan / Tyhjä", header))
+            self.assertEqual((first["jaa"], first["ei"]), (["Värmälä Johanna"], ["Cederlöf Karin"]))
+            self.assertEqual(first["tyhja"], [], header)
+            self.assertEqual(second["tyhja"], ["Ali Habiba"])
+            self.assertNotIn("direction", second)  # never guessed
+
     def test_no_anchor_means_no_votes(self):
         self.assertEqual(parse_vote_pdf("Kokousasia PDF-muodossa\n"), [])
 
