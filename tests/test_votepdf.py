@@ -213,6 +213,7 @@ Hertell Sirpa              Ei
     def test_an_unread_order_header_is_not_a_voter(self):
         for header in (
             "Jaapohja / Ei Aaltonen 369.12. (tiemaksuja koskevin\n               osin)/ Tyhjä",
+            "Jaapohja / Ei\n               Aaltonen 369.12. (tiemaksuja koskevin osin)/ Tyhjä",
             "Jaa lisäys Rodriguez 369.4. Ei vastaan / Tyhjä",
         ):
             first, second = parse_vote_pdf(MULTI.replace("Jaa: Kajava / Ei: vastaan / Tyhjä", header))
@@ -220,6 +221,11 @@ Hertell Sirpa              Ei
             self.assertEqual(first["tyhja"], [], header)
             self.assertEqual(second["tyhja"], ["Ali Habiba"])
             self.assertNotIn("direction", second)  # never guessed
+
+    def test_a_voter_line_with_a_slash_in_the_name_is_kept(self):
+        text = SINGLE_LABEL_BEFORE.replace("Aro Olli      ", "Aro Olli / Nores Mia")
+        (vote,) = parse_vote_pdf(text)
+        self.assertEqual(vote["tyhja"], ["Aro Olli / Nores Mia"])
 
     def test_no_anchor_means_no_votes(self):
         self.assertEqual(parse_vote_pdf("Kokousasia PDF-muodossa\n"), [])
@@ -421,6 +427,14 @@ class VantaaReportTest(unittest.TestCase):
         first, _ = parse_vote_pdf(report)
         self.assertEqual(first["jaa"], ["Riku Aalto", "Sirpa Siru Kauppinen"])
         self.assertEqual(first["recorded_parties"]["jaa"], ["sdp", "vihr"])
+
+    def test_a_note_that_the_member_did_not_vote(self):
+        for note in ("(ei äänestänyt)", "(Poissa)"):
+            report = VANTAA_REPORT.replace(
+                "Sirpa Siru Kauppinen        vihr\n", f"Sirpa Siru Kauppinen        vihr {note}\n"
+            )
+            first, _ = parse_vote_pdf(report)
+            self.assertEqual(first["jaa"], ["Riku Aalto"], note)
 
     def test_party_codes(self):
         from kuntapaatokset.votepdf import _party_code

@@ -265,8 +265,11 @@ def _find(block: str, headings: tuple[str, ...]) -> tuple[int, int]:
     m = min(found, key=lambda m: m.start())
     return (m.start(), m.end())
 # A note may follow the party: "Tarja Eklund   sdp (ilmoitti äänen suullisesti)". The heading the
-# name stands under is still its outcome.
-_REPORT_VOTER_RE = re.compile(r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<party>\S+)(?:\s+\([^()]*\))?\s*$")
+# name stands under is still its outcome, unless the note says the member did not vote.
+_REPORT_VOTER_RE = re.compile(
+    r"^\s*(?P<name>\S.*?\S)\s{2,}(?P<party>\S+)"
+    r"(?:\s+\((?!\s*(?i:not voted|ei äänest|poissa|absent|esteellinen|jäävi))[^()]*\))?\s*$"
+)
 # A voter printed without a party column (a sitoutumaton, or a name so long the layout left
 # one space): two or more capitalised words and nothing else.
 _REPORT_LONE_NAME_RE = re.compile(r"^\s*(?P<name>[A-ZÅÄÖ][\wåäö'-]*(?:\s+[\wåäö'-]+)+)\s*$")
@@ -509,11 +512,13 @@ def parse_vote_pdf(text: str) -> list[dict]:
 
         vote: dict = {"jaa": [], "ei": [], "tyhja": [], "source": "aanestyslista"}
         for m in _VOTER_RE.finditer(voters):
-            name = _PAGE_MARK_RE.sub("", _PAREN_RE.sub("", m.group("name")))
-            name = re.sub(r"\s+", " ", name).strip()
             # When the next vote's order header is not recognised, this block runs on into it, and
             # its "/ Tyhjä" end looks like a voter: "osin)/ Tyhjä", "… Ei vastaan / Tyhjä".
-            if name and "/" not in name:
+            if m.group("name").endswith("/"):
+                continue
+            name = _PAGE_MARK_RE.sub("", _PAREN_RE.sub("", m.group("name")))
+            name = re.sub(r"\s+", " ", name).strip()
+            if name:
                 vote[_OUTCOME_KEY[m.group("outcome").capitalize()]].append(name)
         totals = {}
         total_lines: dict[str, tuple[int, str | None, str, int]] = {}
