@@ -257,13 +257,13 @@ class Engine:
     """The crawl-facing interface; `crawl.engine_for` returns one per municipality."""
 
     def bodies(self, muni: Municipality, fetcher) -> list[dict]:
-        bodies = parse_bodies(fetcher.get(f"{base(muni)}/{LANG}/Toimielimet"))
+        bodies = parse_bodies(fetcher.get(f"{base(muni)}/{LANG}/Toimielimet", force=True))
         for b in bodies:
             b["url"] = f"{base(muni)}/{LANG}/Toimielimet/{b['id']}"
         return bodies
 
     def body_page(self, muni: Municipality, fetcher, body_id: str) -> dict:
-        page = fetcher.get(f"{base(muni)}/{LANG}/Toimielimet/{body_id}")
+        page = fetcher.get(f"{base(muni)}/{LANG}/Toimielimet/{body_id}", force=True)
         h1 = _H1_RE.search(page)
         body = _text(h1.group(1)) if h1 else body_id
         links = meeting_links(page, body_id)

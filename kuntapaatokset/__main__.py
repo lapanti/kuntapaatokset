@@ -156,7 +156,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "body":
         summary = crawl_body(muni, fetcher, args.id, limit=args.limit, force=args.force)
         print(f"{summary['body']} (id {summary['body_id']}): {summary['total_meetings']} meetings")
-        print(f"  crawled {summary['crawled']}, skipped {summary['skipped']} (already on disk), "
+        print(f"  crawled {summary['crawled']}, refetched {summary['refetched']} stored as agendas, "
+              f"skipped {summary['skipped']} (minutes already on disk), "
               f"{summary['items_with_votes']} agenda items with votes")
 
     elif args.command == "meeting":

@@ -24,7 +24,8 @@ Walking skeleton. Working end-to-end:
   **named roll-call votes** (nimenhuutoäänestys), then tally each vote by party via the
   roster.
 - `body` — crawl **all** meetings of one body (valtuusto, hallitus, a lautakunta),
-  resumable. Handles valtuusto, hallitus and lautakunta alike — same parser, and votes in
+  resumable: a meeting on disk is skipped, unless it is stored as an agenda (Esityslista), which
+  is refetched until its minutes are out. Handles valtuusto, hallitus and lautakunta alike — same parser, and votes in
   singular ("Tyhjää äänesti X") or plural, in either name order, all resolve.
 - `analyze` — party-behavior report over crawled data (offline): per-party profile +
   cohesion, a pairwise same-side agreement matrix (coalitions), **valtuustoaloite authorship
@@ -335,8 +336,9 @@ data/kirkkonummi/
                                       # proposals, attachments, vote direction
 ```
 
-Cached HTTP responses go in `.cache/` (gitignored). Re-runs and re-parses hit the cache;
-pass `--force` to refetch.
+Cached HTTP responses go in `.cache/` (gitignored). Re-runs and re-parses hit the cache,
+except for the lists of bodies and meetings and the pages of a meeting stored as an agenda, which
+always come from the portal. Pass `--force` to refetch the rest.
 
 ## How it maps to the portal
 

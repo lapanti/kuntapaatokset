@@ -71,6 +71,10 @@ class Fetcher:
     def _cache_path(self, url: str) -> Path:
         return cache_path(self.cache_dir, url)
 
+    def fresh(self) -> FreshFetcher:
+        """This fetcher with the cache bypassed on read. Responses are still cached."""
+        return FreshFetcher(self)
+
     def get(self, url: str, *, force: bool = False) -> str:
         """Return the response body for `url`, from cache unless `force` is set."""
         cached = self._cache_path(url)
@@ -124,6 +128,27 @@ class Fetcher:
             data = resp.raw.read(nbytes, decode_content=True)
         cached.write_bytes(data)
         return data
+
+
+class FreshFetcher:
+    """A `Fetcher` whose every read goes to the network, for a page known to have changed.
+
+    A view rather than a second `Fetcher`: the wrapped one makes the requests, so both share its
+    rate limit, and what this one fetches replaces the cached copy.
+    """
+
+    def __init__(self, fetcher: Fetcher) -> None:
+        self._fetcher = fetcher
+        self.cache_dir = fetcher.cache_dir
+
+    def get(self, url: str, *, force: bool = True) -> str:
+        return self._fetcher.get(url, force=True)
+
+    def get_bytes(self, url: str, *, force: bool = True) -> bytes:
+        return self._fetcher.get_bytes(url, force=True)
+
+    def get_prefix(self, url: str, nbytes: int, *, force: bool = True) -> bytes:
+        return self._fetcher.get_prefix(url, nbytes, force=True)
 
 
 def cached_bytes(cache_dir: str | Path, url: str) -> bytes | None:
